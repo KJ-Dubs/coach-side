@@ -209,6 +209,15 @@ describe("Square webhook durable retry and idempotency", () => {
 });
 
 describe("Restore Membership", () => {
+  it("stays pending when Square has no subscription and does not create a replacement", async () => {
+    mocks.searchSubscriptions.mockResolvedValueOnce([]);
+    const result = await restoreSquareTeamBilling("team-a");
+    expect(result.state).toBe("pending");
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain("No new checkout was created");
+    expect(state.upserts).toBe(0);
+  });
+
   it("verifies and restores the existing paid Complete subscription without creating checkout", async () => {
     const result = await restoreSquareTeamBilling("team-a");
     expect(result.state).toBe("active");
