@@ -116,6 +116,22 @@ export type SquareSubscriptionLike = {
   canceled_date?: string | null;
 };
 
+/**
+ * Select one existing subscription for recovery. Canceled subscriptions never
+ * win over a live one, and multiple live matches are ambiguous: no team may be
+ * changed and no replacement checkout should be created.
+ */
+export function chooseRestorableSubscription<T extends SquareSubscriptionLike>(
+  subscriptions: T[],
+  variationId: string | null | undefined,
+): { state: "none" | "unique" | "ambiguous"; subscription: T | null } {
+  const matches = subscriptions.filter((s) => !!s.id && (!variationId || s.plan_variation_id === variationId));
+  const live = matches.filter((s) => LIVE_SUB.has((s.status ?? "").toLowerCase()) || s.status === "ACTIVE" || s.status === "PENDING" || s.status === "PAUSED" || s.status === "DEACTIVATED");
+  if (live.length === 1) return { state: "unique", subscription: live[0]! };
+  if (live.length > 1) return { state: "ambiguous", subscription: null };
+  return { state: "none", subscription: null };
+}
+
 export type ReconcileInput = {
   prev: BillingRowLike | null;
   sub: SquareSubscriptionLike;

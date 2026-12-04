@@ -147,6 +147,10 @@ export type Entitlement = {
   trialActive: boolean;
   trialExpired: boolean;
   cancelAtPeriodEnd: boolean;
+  /** True when access could not be read; never present this as a free plan. */
+  error: boolean;
+  /** Re-check the server-owned entitlement after recovery or a network failure. */
+  refresh: () => void;
   /** Set when an owner is previewing a Launch QA persona. */
   simulated: PersonaKey | null;
 };
@@ -165,6 +169,8 @@ export const NO_ENTITLEMENT: Entitlement = {
   trialActive: false,
   trialExpired: false,
   cancelAtPeriodEnd: false,
+  error: false,
+  refresh: () => {},
   simulated: null,
 };
 
@@ -186,6 +192,7 @@ export function trialMessage(days: number | null, expired: boolean): string | nu
 /** Single read point for gating. Always allows while enforcement is off. */
 export function hasModule(entitlement: Entitlement, key: ModuleKey): boolean {
   if (!entitlement.enforced) return true;
+  if (entitlement.error) return false;
   return entitlement.modules.includes(key);
 }
 
@@ -235,13 +242,16 @@ function usePersona(): PersonaKey | null {
 /** Everything a screen needs to decide what this team can use. */
 export function useEntitlement(teamId: string | null): Entitlement {
   const persona = usePersona();
-  const ent = useQuery({
-    queryKey: ["team-entitlement", teamId],
-    queryFn: () => fetchTeamEntitlement(teamId!),
-    enabled: !!teamId,
-    staleTime: 60_000,
-  });
   const { user } = useAuth();
+  const ent = useQuery({
+    // The account is part of the key: switching users on one device can never
+    // reuse another account's team access answer.
+    queryKey: ["team-entitlement", user?.id ?? "signed-out", teamId],
+    queryFn: () => fetchTeamEntitlement(teamId!),
+    enabled: !!teamId && !!user,
+    staleTime: 60_000,
+    retry: 2,
+  });
   const enforcement = useQuery({
     queryKey: ["billing-enforcement", user?.id ?? null],
     queryFn: fetchEnforcement,
@@ -266,6 +276,8 @@ export function useEntitlement(teamId: string | null): Entitlement {
       trialActive: inTrial,
       trialExpired: !!p.trialExpired,
       cancelAtPeriodEnd: !!p.cancelAtPeriodEnd,
+      error: false,
+      refresh: () => {},
       simulated: persona,
     };
   }
@@ -276,18 +288,22 @@ export function useEntitlement(teamId: string | null): Entitlement {
   const trialEndsAt = ent.data?.trial_ends_at ?? null;
   const tDays = daysLeft(trialEndsAt);
   const trialActive = !!trialEndsAt && new Date(trialEndsAt).getTime() > Date.now();
-  const status = ((ent.data?.status as BillingStatus) ?? "free") as BillingStatus;
-  const paid = ["active", "grace", "past_due", "complimentary"].includes(status) || !!ent.data?.complimentary;
+  const storedStatus = ((ent.data?.status as BillingStatus) ?? "free") as BillingStatus;
+  const complimentary = !!ent.data?.complimentary;
+  const status = complimentary && !["active", "grace", "past_due"].includes(storedStatus) ? "complimentary" : storedStatus;
+  const paid = ["active", "grace", "past_due", "complimentary"].includes(status) || complimentary;
   return {
     teamId,
     modules,
     status,
     // A trial is not a purchase: keep showing the "Keep Complete" path.
     complete: isComplete(modules) && (paid || !trialActive),
-    complimentary: !!ent.data?.complimentary,
+    complimentary,
     currentPeriodEnd: ent.data?.current_period_end ?? null,
     enforced: enforcement.data === true,
     loading: ent.isLoading || enforcement.isLoading,
+    error: ent.isError,
+    refresh: () => void ent.refetch(),
     trialEndsAt,
     trialDaysLeft: trialActive ? tDays : trialEndsAt ? 0 : null,
     trialActive,

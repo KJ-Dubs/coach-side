@@ -21,7 +21,7 @@ export function useMe() {
     queryFn: fetchMyRole,
     enabled: !!user,
   });
-  const teams = useQuery({ queryKey: ["teams"], queryFn: fetchTeams, enabled: !!user });
+  const teams = useQuery({ queryKey: ["teams", user?.id ?? "signed-out"], queryFn: fetchTeams, enabled: !!user });
 
   return {
     user,

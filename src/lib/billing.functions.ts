@@ -167,7 +167,11 @@ export const getTeamBilling = createServerFn({ method: "GET" })
     );
 
     const provider = billingProviderFor(row);
-    const status = (row?.status as string) ?? "free";
+    const storedStatus = (row?.status as string) ?? "free";
+    // A full complimentary grant is not a free plan. Keep the paid processor
+    // status when one exists, otherwise expose the effective comp status so
+    // Membership and upgrade CTAs agree with my_team_entitlement.
+    const status = live.length > 0 && !["active", "grace", "past_due"].includes(storedStatus) ? "complimentary" : storedStatus;
     const subId = provider === "stripe" ? row?.stripe_subscription_id ?? null : row?.square_subscription_id ?? null;
     const hasSubscription = !!subId && LIVE.includes(status);
     let checkoutAvailable = true;
@@ -308,6 +312,20 @@ export const startTeamCheckout = createServerFn({ method: "POST" })
         return { ok: true, url: `${origin}/membership?changed=renewal` };
       }
 
+      // Before replacing an older open checkout, verify whether Square already
+      // created and activated its subscription. Recovery is read-only at Square
+      // and prevents a second checkout after a missed webhook.
+      if (row?.["square_checkout_link_id"] && !row.square_subscription_id) {
+        const { restoreSquareTeamBilling } = await import("./squareWebhook.server");
+        const recovered = await restoreSquareTeamBilling(data.teamId);
+        if (recovered.state === "active") {
+          return { ok: true, url: `${origin}/membership?checkout=complete&team=${data.teamId}` };
+        }
+        if (recovered.state === "ambiguous" || recovered.state === "error") {
+          return { ok: false, reason: recovered.reason ?? GENERIC_UNAVAILABLE, setupIncomplete: false };
+        }
+      }
+
       // A recent unpaid checkout for the same plan is reopened, not duplicated.
       const reuse = reusableCheckout(row as never, variation, modules);
       if (reuse) return { ok: true, url: reuse };
@@ -421,13 +439,82 @@ export const cancelTeamMembership = createServerFn({ method: "POST" })
     return { ok: true, endsAt: row?.current_period_end ?? null };
   });
 
+export type RestoreMembershipResult = {
+  ok: boolean;
+  state: "active" | "pending" | "ambiguous" | "error";
+  status: string;
+  modules: ModuleKey[];
+  reason: string | null;
+};
+
+/** Coach-safe recovery: verifies Square first and never creates another checkout. */
+export const restoreTeamMembership = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => z.object({ teamId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }): Promise<RestoreMembershipResult> => {
+    const admin = await isAdmin(context.supabase);
+    if (!admin) await assertCoach(context.supabase as unknown as RpcClient, data.teamId);
+    const { restoreSquareTeamBilling } = await import("./squareWebhook.server");
+    const result = await restoreSquareTeamBilling(data.teamId);
+    return { ok: result.ok, state: result.state, status: result.status, modules: result.modules, reason: result.reason };
+  });
+
+export type ReconcileAllResult = {
+  results: { key: string; teamId: string | null; ok: boolean; state: string; reason: string | null }[];
+};
+
+/** Owner-only recovery for existing unmatched events and pending checkouts. */
+export const reconcileSquareBilling = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => z.object({ teamId: z.string().uuid().optional(), eventId: z.string().max(160).optional() }).parse(d))
+  .handler(async ({ data, context }): Promise<ReconcileAllResult> => {
+    await assertAdmin(context.supabase as unknown as RpcClient);
+    const recovery = await import("./squareWebhook.server");
+    if (data.eventId) {
+      const r = await recovery.retrySquareWebhookEvent(data.eventId);
+      return { results: [{ key: data.eventId, teamId: r.teamId, ok: r.ok, state: r.state, reason: r.reason }] };
+    }
+    if (data.teamId) {
+      const r = await recovery.restoreSquareTeamBilling(data.teamId);
+      return { results: [{ key: data.teamId, teamId: r.teamId, ok: r.ok, state: r.state, reason: r.reason }] };
+    }
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const [checkouts, events] = await Promise.all([
+      supabaseAdmin.from("team_billing").select("team_id").not("square_checkout_link_id", "is", null).is("square_subscription_id", null).limit(50),
+      supabaseAdmin.from("billing_webhook_events").select("event_id").eq("provider", "square").eq("processed", false).not("square_subscription_id", "is", null).order("received_at", { ascending: true }).limit(50),
+    ]);
+    const results: ReconcileAllResult["results"] = [];
+    for (const row of checkouts.data ?? []) {
+      const r = await recovery.restoreSquareTeamBilling(row.team_id);
+      results.push({ key: row.team_id, teamId: r.teamId, ok: r.ok, state: r.state, reason: r.reason });
+    }
+    for (const event of events.data ?? []) {
+      const r = await recovery.retrySquareWebhookEvent(event.event_id);
+      results.push({ key: event.event_id, teamId: r.teamId, ok: r.ok, state: r.state, reason: r.reason });
+    }
+    return { results };
+  });
+
 export type SquareBillingDiagnostics = import("./billing.server").SquareDiagnostics & {
   enforcementEnabled: boolean;
   squareTeams: { status: string; count: number }[];
   legacyStripeLive: number;
   openCheckouts: number;
+  failedReconciliations: number;
   lastWebhookAt: string | null;
-  recentEvents: { type: string; processed: boolean; error: string | null; receivedAt: string }[];
+  recentEvents: {
+    eventId: string;
+    type: string;
+    processed: boolean;
+    error: string | null;
+    receivedAt: string;
+    teamId: string | null;
+    subscriptionId: string | null;
+    objectId: string | null;
+    attempts: number;
+  }[];
+  pendingCheckouts: { teamId: string; teamName: string; startedAt: string | null; lastError: string | null }[];
 };
 
 /** Owner-only processor diagnostics: yes/no flags, never secret values. */
@@ -438,10 +525,16 @@ export const getSquareBillingDiagnostics = createServerFn({ method: "GET" })
     const sq = await import("./billing.server");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const [rows, events] = await Promise.all([
-      supabaseAdmin.from("team_billing").select("status, billing_provider, square_subscription_id, stripe_subscription_id, square_checkout_link_id, cancel_at_period_end"),
-      supabaseAdmin.from("billing_webhook_events").select("event_type, processed, error, received_at").eq("provider", "square").order("received_at", { ascending: false }).limit(15),
+      supabaseAdmin.from("team_billing").select("team_id, status, billing_provider, square_subscription_id, stripe_subscription_id, square_checkout_link_id, square_checkout_started_at, cancel_at_period_end, last_webhook_error"),
+      supabaseAdmin.from("billing_webhook_events").select("event_id, event_type, processed, error, received_at, team_id, square_subscription_id, square_object_id, attempt_count").eq("provider", "square").order("received_at", { ascending: false }).limit(30),
     ]);
     const all = rows.data ?? [];
+    const pending = all.filter((r) => r.square_checkout_link_id && !r.square_subscription_id);
+    const pendingIds = pending.map((r) => r.team_id);
+    const { data: teamRows } = pendingIds.length
+      ? await supabaseAdmin.from("teams").select("id,name").in("id", pendingIds)
+      : { data: [] as { id: string; name: string }[] };
+    const teamNames = new Map((teamRows ?? []).map((t) => [t.id, t.name]));
     const counts = new Map<string, number>();
     for (const r of all.filter((x) => x.square_subscription_id)) {
       const k = r.cancel_at_period_end ? `${r.status} (ends at period end)` : r.status;
@@ -453,9 +546,26 @@ export const getSquareBillingDiagnostics = createServerFn({ method: "GET" })
       enforcementEnabled: sq.enforcementEnabled(),
       squareTeams: [...counts].map(([status, count]) => ({ status, count })),
       legacyStripeLive: all.filter((r) => billingProviderFor(r) === "stripe").length,
-      openCheckouts: all.filter((r) => r.square_checkout_link_id && !r.square_subscription_id).length,
+      openCheckouts: pending.length,
+      failedReconciliations: ev.filter((e) => !e.processed).length,
       lastWebhookAt: ev[0]?.received_at ?? null,
-      recentEvents: ev.map((e) => ({ type: e.event_type, processed: e.processed, error: e.error, receivedAt: e.received_at })),
+      recentEvents: ev.map((e) => ({
+        eventId: e.event_id,
+        type: e.event_type,
+        processed: e.processed,
+        error: e.error,
+        receivedAt: e.received_at,
+        teamId: e.team_id,
+        subscriptionId: e.square_subscription_id,
+        objectId: e.square_object_id,
+        attempts: e.attempt_count,
+      })),
+      pendingCheckouts: pending.map((r) => ({
+        teamId: r.team_id,
+        teamName: teamNames.get(r.team_id) ?? "Unknown team",
+        startedAt: r.square_checkout_started_at,
+        lastError: r.last_webhook_error,
+      })),
     };
   });
 

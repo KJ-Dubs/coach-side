@@ -271,11 +271,30 @@ export async function cancelSubscription(subscriptionId: string): Promise<Square
   return res.subscription ?? { id: subscriptionId };
 }
 
-export async function getInvoice(invoiceId: string): Promise<{ order_id?: string; subscription_id?: string } | null> {
-  const res = await squareFetch<{ invoice?: { order_id?: string; subscription_id?: string } }>(
+export type SquareInvoice = {
+  id?: string;
+  order_id?: string;
+  subscription_id?: string;
+  status?: string;
+};
+
+export async function getInvoice(invoiceId: string): Promise<SquareInvoice | null> {
+  const res = await squareFetch<{ invoice?: SquareInvoice }>(
     `/v2/invoices/${encodeURIComponent(invoiceId)}`,
   );
   return res.invoice ?? null;
+}
+
+/** Read-only subscription search used by webhook recovery and Restore Membership. */
+export async function searchSubscriptions(input: { customerId?: string; locationId?: string }): Promise<SquareSubscription[]> {
+  const filter: Record<string, string[]> = {};
+  if (input.customerId) filter["customer_ids"] = [input.customerId];
+  if (input.locationId) filter["location_ids"] = [input.locationId];
+  const res = await squareFetch<{ subscriptions?: SquareSubscription[] }>("/v2/subscriptions/search", {
+    method: "POST",
+    body: JSON.stringify({ query: { filter }, limit: 100 }),
+  });
+  return res.subscriptions ?? [];
 }
 
 /** Square signs notificationUrl + raw body with the webhook signature key (HMAC-SHA256, base64). */

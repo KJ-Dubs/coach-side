@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   billingProviderFor,
+  chooseRestorableSubscription,
   priceCentsFor,
   reconcileSquareSubscription,
   reusableCheckout,
@@ -81,6 +82,17 @@ describe("Square webhook reconciliation", () => {
     expect(r.patch?.["pending_modules"]).toBeNull();
   });
 
+  it("activates all three modules for a verified paid Complete subscription", () => {
+    const r = reconcileSquareSubscription({
+      prev: { status: "free", modules: [], pending_modules: ["playbook_plus", "gameday_plus", "team_hub_plus"] },
+      sub: { ...base, status: "ACTIVE", plan_variation_id: "VAR_COMPLETE" },
+      variations: V,
+    });
+    expect(r.patch?.["status"]).toBe("active");
+    expect(r.patch?.["modules"]).toEqual(["playbook_plus", "gameday_plus", "team_hub_plus"]);
+    expect(r.patch?.["pending_modules"]).toBeNull();
+  });
+
   it("grants no access while the subscription is not active (failed or abandoned checkout)", () => {
     const r = reconcileSquareSubscription({
       prev: { status: "free", modules: [], pending_modules: ["playbook_plus"] },
@@ -137,6 +149,22 @@ describe("Square webhook reconciliation", () => {
       variations: V,
     });
     expect(r.patch).toBeNull();
+  });
+});
+
+describe("Restore Membership subscription selection", () => {
+  const complete = { id: "sq_complete", status: "ACTIVE", plan_variation_id: "VAR_COMPLETE" };
+
+  it("selects the one verified Complete subscription", () => {
+    const r = chooseRestorableSubscription([complete], "VAR_COMPLETE");
+    expect(r.state).toBe("unique");
+    expect(r.subscription?.id).toBe("sq_complete");
+  });
+
+  it("does not choose between multiple live subscriptions or reuse a canceled one", () => {
+    expect(chooseRestorableSubscription([complete, { ...complete, id: "sq_second" }], "VAR_COMPLETE").state).toBe("ambiguous");
+    expect(chooseRestorableSubscription([{ ...complete, status: "CANCELED" }], "VAR_COMPLETE").state).toBe("none");
+    expect(chooseRestorableSubscription([complete], "VAR_SINGLE").state).toBe("none");
   });
 });
 

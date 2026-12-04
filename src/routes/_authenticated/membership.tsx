@@ -39,6 +39,7 @@ import {
   getTeamBilling,
   listAccessCodes,
   redeemAccessCode,
+  restoreTeamMembership,
   setAccessCodeActive,
 } from "@/lib/billing.functions";
 import { BillingDiagnosticsPanel } from "@/components/admin/BillingDiagnosticsPanel";
@@ -240,6 +241,7 @@ function MembershipPage() {
   const configFn = useServerFn(getBillingConfig);
   const redeemFn = useServerFn(redeemAccessCode);
   const cancelFn = useServerFn(cancelTeamMembership);
+  const restoreFn = useServerFn(restoreTeamMembership);
 
   // Return from checkout or a plan change. Only the payment webhook unlocks access;
   // this just tells the coach what is happening while we wait for it.
@@ -284,8 +286,24 @@ function MembershipPage() {
     const t = window.setTimeout(() => tick((x) => x + 1), 121_000);
     return () => window.clearTimeout(t);
   }, [returnState]);
+
+  // Checkout return actively reconciles the existing Square subscription. It
+  // never creates another checkout; pending remains explicit until Square verifies.
+  const restore = useQuery({
+    queryKey: ["restore-membership", teamId, returnState],
+    queryFn: () => restoreFn({ data: { teamId: teamId! } }),
+    enabled: returnState === "checkout" && !!teamId && role.isCoach && !activated,
+    refetchInterval: () =>
+      returnState === "checkout" && !activated && waitStarted !== null && Date.now() - waitStarted < 120_000 ? 4000 : false,
+    retry: false,
+  });
   useEffect(() => {
-    if (activated) void qc.invalidateQueries({ queryKey: ["team-entitlement", teamId] });
+    if (restore.data?.state !== "active") return;
+    void qc.invalidateQueries({ queryKey: ["team-billing", teamId] });
+    void qc.invalidateQueries({ queryKey: ["team-entitlement"] });
+  }, [restore.data?.state, qc, teamId]);
+  useEffect(() => {
+    if (activated) void qc.invalidateQueries({ queryKey: ["team-entitlement"] });
   }, [activated, qc, teamId]);
 
   const owned = useMemo(() => billing.data?.modules ?? [], [billing.data]);
@@ -324,7 +342,7 @@ function MembershipPage() {
       if (r.ok) {
         setCodeInput("");
         void qc.invalidateQueries({ queryKey: ["team-billing", teamId] });
-        void qc.invalidateQueries({ queryKey: ["team-entitlement", teamId] });
+        void qc.invalidateQueries({ queryKey: ["team-entitlement"] });
       }
     },
     onError: () => toast.error("Could not check that code."),
@@ -375,6 +393,7 @@ function MembershipPage() {
   const checkoutReason = b ? b.checkoutReason : (config.data?.checkoutReason ?? null);
   const samePlan =
     picked.length === owned.length && picked.every((m) => owned.includes(m)) && !b?.cancelAtPeriodEnd;
+  const complimentaryComplete = !!b?.complimentary && isComplete(owned);
 
   return (
     <AppShell title="Membership" subtitle="One monthly membership per team" backTo="/dashboard" backLabel="Home">
@@ -434,8 +453,8 @@ function MembershipPage() {
               <Pill tone="success">Payment confirmed — your membership is active</Pill>
             ) : waitStarted !== null && Date.now() - waitStarted >= 120_000 ? (
               <Note className="w-full">
-                We're still waiting for payment confirmation. It usually arrives within a few minutes — refresh this
-                page shortly. You won't be charged twice.
+                We're still waiting for Square to confirm this checkout. Restore Membership re-checks the existing
+                subscription and never creates another charge or checkout.
               </Note>
             ) : (
               <Pill tone="grape">Confirming your payment…</Pill>
@@ -447,9 +466,15 @@ function MembershipPage() {
           ) : (
             <Pill tone="success">Plan updated</Pill>
           )}
+          {!activated ? (
+            <BubbleButton size="sm" tone="neutral" disabled={restore.isFetching} onClick={() => void restore.refetch()}>
+              {restore.isFetching ? "Checking Square…" : "Restore Membership"}
+            </BubbleButton>
+          ) : null}
           <BubbleButton size="sm" tone="ghost" className="ml-auto" onClick={() => setReturnState(null)}>
             Dismiss
           </BubbleButton>
+          {restore.data?.reason && !activated ? <Note className="w-full">{restore.data.reason}</Note> : null}
         </Panel>
       ) : null}
 
@@ -551,11 +576,13 @@ function MembershipPage() {
             tone="flame"
             size="lg"
             disabled={
-              !teamId || !picked.length || !checkoutAvailable || checkout.isPending || (b?.hasSubscription && samePlan)
+              !teamId || !picked.length || !checkoutAvailable || checkout.isPending || complimentaryComplete || (b?.hasSubscription && samePlan)
             }
             onClick={() => checkout.mutate()}
           >
-            {checkout.isPending
+            {complimentaryComplete
+              ? "Complete included — no checkout needed"
+              : checkout.isPending
               ? b?.hasSubscription
                 ? "Updating…"
                 : "Opening checkout…"
@@ -567,6 +594,11 @@ function MembershipPage() {
                     : `Change plan — $${total}/month`
                 : `Continue — $${total}/month`}
           </BubbleButton>
+          {b?.pendingModules?.length && !b.hasSubscription && !complimentaryComplete ? (
+            <BubbleButton tone="neutral" disabled={restore.isFetching} onClick={() => void restore.refetch()}>
+              {restore.isFetching ? "Checking Square…" : "Restore Membership"}
+            </BubbleButton>
+          ) : null}
           {b?.hasSubscription && b.provider === "stripe" ? (
             <BubbleButton tone="neutral" disabled={portal.isPending} onClick={() => portal.mutate()}>
               {portal.isPending ? "Opening…" : "Manage billing"}

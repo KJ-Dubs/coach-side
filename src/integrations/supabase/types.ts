@@ -632,34 +632,58 @@ export type Database = {
       }
       billing_webhook_events: {
         Row: {
+          attempt_count: number
+          diagnostic: NonNullable<Json>
           error: string | null
           event_id: string
           event_type: string
+          last_attempt_at: string | null
           livemode: boolean | null
           processed: boolean
+          processed_at: string | null
           provider: string
           received_at: string
+          square_customer_id: string | null
+          square_object_id: string | null
+          square_order_id: string | null
+          square_subscription_id: string | null
           team_id: string | null
         }
         ComputedFields: never
         Insert: {
+          attempt_count?: number
+          diagnostic?: NonNullable<Json>
           error?: string | null
           event_id: string
           event_type: string
+          last_attempt_at?: string | null
           livemode?: boolean | null
           processed?: boolean
+          processed_at?: string | null
           provider: string
           received_at?: string
+          square_customer_id?: string | null
+          square_object_id?: string | null
+          square_order_id?: string | null
+          square_subscription_id?: string | null
           team_id?: string | null
         }
         Update: {
+          attempt_count?: number
+          diagnostic?: NonNullable<Json>
           error?: string | null
           event_id?: string
           event_type?: string
+          last_attempt_at?: string | null
           livemode?: boolean | null
           processed?: boolean
+          processed_at?: string | null
           provider?: string
           received_at?: string
+          square_customer_id?: string | null
+          square_object_id?: string | null
+          square_order_id?: string | null
+          square_subscription_id?: string | null
           team_id?: string | null
         }
         Relationships: []

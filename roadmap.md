@@ -1,5 +1,12 @@
 # CourtSide Coach — production pass roadmap
 
+## Urgent Square reconciliation and complimentary entitlements
+- [ ] Inspect Emilee Moody's verified Square subscription/invoice and existing unmatched webhook events without charging or notifying anyone
+- [ ] Fix webhook retry/idempotency, explicit diagnostics, authenticated recovery and checkout-return restoration without duplicate checkout
+- [ ] Reconcile only unambiguous processor-verified subscriptions; preserve Emilee's existing one-month Complete grant
+- [ ] Fix paid/complimentary/inherited entitlement consistency, cache invalidation and confirmed full-stats creation issues
+- [ ] Add admin diagnostics and regression tests for paid, comp, retries, isolation and duplicate-charge prevention
+
 ## Square membership checkout
 - [x] Square is the primary processor for new checkouts, plan changes and cancel; live legacy Stripe subscriptions stay on Stripe
 - [x] Webhook verifies signature, dedupes events, re-reads the subscription from Square and reconciles team_billing; redirects never unlock access

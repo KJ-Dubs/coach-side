@@ -26,6 +26,14 @@ export function UpgradePrompt({
 }) {
   const entitlement = useEntitlement(teamId);
   if (entitlement.loading || hasModule(entitlement, module)) return null;
+  if (entitlement.error) {
+    return (
+      <Panel className="flex flex-wrap items-center gap-2 border-border/70">
+        <Note>We couldn't confirm this team's membership. No plan change is assumed.</Note>
+        <BubbleButton size="sm" tone="neutral" onClick={entitlement.refresh}>Retry membership check</BubbleButton>
+      </Panel>
+    );
+  }
   const info = MODULES[module];
   const others = ALL_MODULES.filter((m) => m !== module).map((m) => MODULES[m].name);
 
@@ -57,6 +65,9 @@ export function UpgradePrompt({
 export function UpgradeHint({ module, teamId }: { module: ModuleKey; teamId: string | null }) {
   const entitlement = useEntitlement(teamId);
   if (entitlement.loading || hasModule(entitlement, module)) return null;
+  if (entitlement.error) {
+    return <BubbleButton size="sm" tone="neutral" onClick={entitlement.refresh}>Retry membership check</BubbleButton>;
+  }
   const info = MODULES[module];
   return (
     <Link to="/membership">

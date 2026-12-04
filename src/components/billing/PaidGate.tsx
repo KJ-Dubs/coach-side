@@ -33,6 +33,14 @@ export function PaidGate({
     if (locked && !e.simulated) void trackEvent("feature_paywall_viewed", { teamId, entityId: null, once: true });
   }, [locked, teamId, e.simulated]);
 
+  if (e.error) {
+    return (
+      <Panel className="flex flex-wrap items-center gap-2 border-border/70">
+        <Note>We couldn't confirm this team's membership. Try again before changing a paid feature.</Note>
+        <BubbleButton size="sm" tone="neutral" onClick={e.refresh}>Retry membership check</BubbleButton>
+      </Panel>
+    );
+  }
   if (!locked) return <>{children}</>;
   const info = MODULES[module];
   if (compact) {

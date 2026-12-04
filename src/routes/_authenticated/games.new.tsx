@@ -192,7 +192,7 @@ function NewGamePage() {
   // Individual/location stats are GameDay+. Free teams run Score only games;
   // the database applies the same rule to whatever is saved.
   const ent = useEntitlement(teamId || null);
-  const gamedayLocked = !!teamId && !ent.loading && !hasModule(ent, "gameday_plus");
+  const gamedayLocked = !!teamId && !ent.loading && !ent.error && !hasModule(ent, "gameday_plus");
   useEffect(() => {
     if (gamedayLocked && usesPaidTracking(tracking)) setTracking(stripPaidTracking(tracking));
   }, [gamedayLocked, tracking]);
@@ -208,7 +208,7 @@ function NewGamePage() {
   const fiveOptional = !tracking.players;
   const stepC = five.length === 5 || (fiveOptional && five.length === 0);
   const stepD = !tracking.clock || (minutes > 0 && ot > 0 && periods > 0);
-  const ready = stepA && stepB && stepC && stepD;
+  const ready = stepA && stepB && stepC && stepD && !ent.loading && !ent.error;
 
   const create = useMutation({
     mutationFn: () =>
@@ -503,7 +503,12 @@ function NewGamePage() {
           >
             {create.isPending ? "Starting…" : "START GAME ▶"}
           </BubbleButton></div>
-          {!ready ? <Note>Finish steps A–D to enable the start button.</Note> : null}
+          {ent.error ? (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Note>We couldn't confirm GameDay+ access. No score-only setting was assumed.</Note>
+              <BubbleButton size="sm" tone="neutral" onClick={ent.refresh}>Retry membership check</BubbleButton>
+            </div>
+          ) : !ready ? <Note>Finish steps A–D to enable the start button.</Note> : null}
         </StepCard>
       </div>
     </AppShell>

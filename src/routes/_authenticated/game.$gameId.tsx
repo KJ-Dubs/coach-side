@@ -126,7 +126,9 @@ function LiveGamePage() {
   const tracking = useMemo(() => normalizeTracking(game.data?.stat_tracking_config), [game.data?.stat_tracking_config]);
   // GameDay+ stat categories follow the game's own team membership.
   const gameEnt = useEntitlement(game.data?.team_id ?? null);
-  const gamedayLocked = !!game.data?.team_id && !gameEnt.loading && !hasModule(gameEnt, "gameday_plus");
+  // A network/read failure is not proof of a free plan. Preserve the saved
+  // game's tracking configuration so offline live stats remain usable.
+  const gamedayLocked = !!game.data?.team_id && !gameEnt.loading && !gameEnt.error && !hasModule(gameEnt, "gameday_plus");
   const rules = useMemo(() => normalizeRules(game.data?.rules_config), [game.data?.rules_config]);
   const isMobile = useIsMobile();
 

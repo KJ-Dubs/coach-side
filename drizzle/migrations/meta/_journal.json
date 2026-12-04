@@ -148,6 +148,13 @@
       "when": 1793293939824,
       "tag": "0020_team_season_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796412131534,
+      "tag": "0021_square_webhook_recovery_diagnostics",
+      "breakpoints": true
     }
   ]
 }
