@@ -1,5 +1,9 @@
 # CourtSide Coach — production pass roadmap
 
+## Second-team checkout recovery
+- [x] Reproduce shared-customer recovery failures and exclude subscriptions already linked to other teams without changing paid records
+- [x] Verify checkout reuse, unlinked subscription recovery, ambiguity/error blocking and shared recovery callers; 278 tests pass, no live purchases or membership changes
+
 ## Urgent Square reconciliation and complimentary entitlements
 - [x] Inspect Emilee Moody's verified Square subscription/invoice and existing unmatched webhook events without charging or notifying anyone
 - [x] Fix webhook retry/idempotency, explicit diagnostics, authenticated recovery and checkout-return restoration without duplicate checkout

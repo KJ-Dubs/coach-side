@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   getInvoice: vi.fn(),
   getCustomerEmail: vi.fn(),
   searchSubscriptions: vi.fn(),
+  findOrCreateCustomer: vi.fn(),
+  createSubscriptionCheckout: vi.fn(),
 }));
 
 vi.mock("./billing.server", async (importOriginal) => {
@@ -15,6 +17,9 @@ vi.mock("./billing.server", async (importOriginal) => {
     getInvoice: mocks.getInvoice,
     getCustomerEmail: mocks.getCustomerEmail,
     searchSubscriptions: mocks.searchSubscriptions,
+    findOrCreateCustomer: mocks.findOrCreateCustomer,
+    createSubscriptionCheckout: mocks.createSubscriptionCheckout,
+    squareConfig: () => ({ configured: true, reason: null, missing: [] }),
     squareEnvironment: () => "production",
     variationMap: () => ({ single: "VAR_SINGLE", duo: "VAR_DUO", complete: "VAR_COMPLETE" }),
   };
@@ -22,8 +27,23 @@ vi.mock("./billing.server", async (importOriginal) => {
 
 const dbState = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("./notify.server", () => ({ adminDb: async () => dbState.current }));
+vi.mock("@/integrations/supabase/client.server", () => ({
+  supabaseAdmin: { from: (table: string) => (dbState.current as { from: (table: string) => unknown }).from(table) },
+}));
+vi.mock("@/integrations/supabase/auth-middleware", () => ({ requireSupabaseAuth: {} }));
+vi.mock("@tanstack/react-start", () => ({
+  createServerFn: () => {
+    const builder = {
+      middleware: () => builder,
+      inputValidator: () => builder,
+      handler: (rpcOrHandler: unknown, serverHandler?: unknown) => serverHandler ?? rpcOrHandler,
+    };
+    return builder;
+  },
+}));
 
 import { processSquareWebhook, restoreSquareTeamBilling } from "./squareWebhook.server";
+import { startTeamCheckout, type CheckoutResult } from "./billing.functions";
 
 type Row = any;
 type Result = { data: any; error: any };
@@ -36,18 +56,21 @@ const state = {
   activities: [] as Row[],
   insertError: null as Row | null,
   upserts: 0,
+  ownershipError: null as Row | null,
 };
 
 class FakeQuery implements PromiseLike<Result> {
   private filters: { field: string; value: any }[] = [];
+  private predicates: ((row: Row) => boolean)[] = [];
 
   constructor(private table: string) {}
 
   select(_columns?: string) { return this; }
+  limit(_count: number) { return this; }
   eq(field: string, value: any) { this.filters.push({ field, value }); return this; }
   in(field: string, values: any[]) { this.filters.push({ field, value: values }); return this; }
-  not(_field: string, _op: string, _value: any) { return this; }
-  is(_field: string, _value: any) { return this; }
+  not(field: string, _op: string, value: any) { this.predicates.push((row) => value === null ? row[field] != null : row[field] !== value); return this; }
+  is(field: string, value: any) { this.predicates.push((row) => value === null ? row[field] == null : row[field] === value); return this; }
   ilike(_field: string, _value: string) { return this; }
 
   private rows(): Row[] {
@@ -56,7 +79,7 @@ class FakeQuery implements PromiseLike<Result> {
     else if (this.table === "profiles") rows = state.profiles;
     else if (this.table === "billing_webhook_events") rows = state.event ? [state.event] : [];
     else rows = [];
-    return rows.filter((row) => this.filters.every(({ field, value }) =>
+    return rows.filter((row) => this.predicates.every((predicate) => predicate(row)) && this.filters.every(({ field, value }) =>
       Array.isArray(value) ? value.includes(row[field]) : row[field] === value,
     ));
   }
@@ -64,6 +87,9 @@ class FakeQuery implements PromiseLike<Result> {
   async maybeSingle(): Promise<Result> { return { data: this.rows()[0] ?? null, error: null }; }
 
   then(onFulfilled?: any, onRejected?: any): PromiseLike<any> {
+    if (this.table === "team_billing" && state.ownershipError && this.filters.some((filter) => filter.field === "square_subscription_id" && Array.isArray(filter.value))) {
+      return Promise.resolve({ data: null, error: state.ownershipError }).then(onFulfilled, onRejected);
+    }
     return Promise.resolve({ data: this.rows(), error: null }).then(onFulfilled, onRejected);
   }
 
@@ -137,11 +163,14 @@ beforeEach(() => {
   state.activities = [];
   state.insertError = null;
   state.upserts = 0;
+  state.ownershipError = null;
   dbState.current = { from: (table: string) => new FakeQuery(table) };
   mocks.getSubscription.mockReset().mockResolvedValue({ sub: activeSub(), actions: [] });
   mocks.getInvoice.mockReset();
   mocks.getCustomerEmail.mockReset().mockResolvedValue(null);
   mocks.searchSubscriptions.mockReset().mockResolvedValue([activeSub()]);
+  mocks.findOrCreateCustomer.mockReset().mockResolvedValue("cust-1");
+  mocks.createSubscriptionCheckout.mockReset().mockResolvedValue({ id: "link-b", url: "https://square.link/u/team-b", orderId: "order-b" });
 });
 
 afterEach(() => {
@@ -209,6 +238,49 @@ describe("Square webhook durable retry and idempotency", () => {
 });
 
 describe("Restore Membership", () => {
+  it("keeps a second team's abandoned checkout pending when the shared customer only pays for another team", async () => {
+    state.billing = [
+      { ...pendingTeam("team-a"), status: "active", modules: [...ALL], square_subscription_id: "sub-1" },
+      pendingTeam("team-b"),
+    ];
+    const before = structuredClone(state.billing);
+    const result = await restoreSquareTeamBilling("team-b");
+    expect(result.state).toBe("pending");
+    expect(result.subscriptionId).toBeNull();
+    expect(state.billing).toEqual(before);
+    expect(state.upserts).toBe(0);
+  });
+
+  it("restores the second team's unlinked subscription without treating another team's paid plan as ambiguous", async () => {
+    state.billing = [
+      { ...pendingTeam("team-a"), status: "active", modules: [...ALL], square_subscription_id: "sub-1" },
+      pendingTeam("team-b"),
+    ];
+    const firstTeam = structuredClone(state.billing[0]);
+    mocks.searchSubscriptions.mockResolvedValueOnce([activeSub(), { ...activeSub(), id: "sub-2" }]);
+    const result = await restoreSquareTeamBilling("team-b");
+    expect(result.state).toBe("active");
+    expect(result.subscriptionId).toBe("sub-2");
+    expect(state.billing[1]?.modules).toEqual(ALL);
+    expect(state.billing[0]).toEqual(firstTeam);
+    expect(state.upserts).toBe(1);
+  });
+
+  it("still blocks checkout recovery when two unlinked subscriptions could belong to the team", async () => {
+    mocks.searchSubscriptions.mockResolvedValueOnce([activeSub(), { ...activeSub(), id: "sub-2" }]);
+    const result = await restoreSquareTeamBilling("team-a");
+    expect(result.state).toBe("ambiguous");
+    expect(state.upserts).toBe(0);
+  });
+
+  it("fails closed when subscription ownership cannot be read", async () => {
+    state.ownershipError = { message: "ownership read unavailable" };
+    const result = await restoreSquareTeamBilling("team-a");
+    expect(result.state).toBe("error");
+    expect(result.reason).toContain("Could not verify Square subscription ownership");
+    expect(state.upserts).toBe(0);
+  });
+
   it("stays pending when Square has no subscription and does not create a replacement", async () => {
     mocks.searchSubscriptions.mockResolvedValueOnce([]);
     const result = await restoreSquareTeamBilling("team-a");
@@ -225,5 +297,50 @@ describe("Restore Membership", () => {
     expect(mocks.searchSubscriptions).toHaveBeenCalledWith({ customerId: "cust-1" });
     expect(state.billing[0]?.square_subscription_id).toBe("sub-1");
     expect(state.upserts).toBe(1);
+  });
+});
+
+describe("Second-team Continue checkout flow", () => {
+  const start = startTeamCheckout as unknown as (input: {
+    data: { teamId: string; modules: typeof ALL; origin: string };
+    context: { userId: string; supabase: { rpc: () => Promise<{ data: boolean; error: null }> } };
+  }) => Promise<CheckoutResult>;
+  const input = {
+    data: { teamId: "team-b", modules: [...ALL], origin: "https://coachside.live" },
+    context: { userId: "owner-1", supabase: { rpc: async () => ({ data: true, error: null }) } },
+  };
+
+  it("opens Team B checkout, then reopens the same link after backing out while Team A stays paid", async () => {
+    state.billing = [{ ...pendingTeam("team-a"), status: "active", modules: [...ALL], billing_provider: "square", square_subscription_id: "sub-1" }];
+    const firstTeam = structuredClone(state.billing[0]);
+    const first = await start(input);
+    const second = await start(input);
+    expect(first).toEqual({ ok: true, url: "https://square.link/u/team-b" });
+    expect(second).toEqual(first);
+    expect(mocks.createSubscriptionCheckout).toHaveBeenCalledTimes(1);
+    expect(state.billing[0]).toEqual(firstTeam);
+    expect(state.billing[1]?.square_subscription_id).toBeUndefined();
+  });
+
+  it("returns to the restored Team B membership instead of creating another checkout once its subscription exists", async () => {
+    state.billing = [
+      { ...pendingTeam("team-a"), status: "active", modules: [...ALL], square_subscription_id: "sub-1" },
+      pendingTeam("team-b"),
+    ];
+    mocks.searchSubscriptions.mockResolvedValueOnce([activeSub(), { ...activeSub(), id: "sub-2" }]);
+    const result = await start(input);
+    expect(result).toEqual({ ok: true, url: "https://coachside.live/membership?checkout=complete&team=team-b" });
+    expect(mocks.createSubscriptionCheckout).not.toHaveBeenCalled();
+    expect(state.billing[1]?.square_subscription_id).toBe("sub-2");
+    expect(state.billing[0]?.square_subscription_id).toBe("sub-1");
+  });
+
+  it("does not create checkout when unlinked subscriptions remain ambiguous", async () => {
+    state.billing = [pendingTeam("team-b")];
+    mocks.searchSubscriptions.mockResolvedValueOnce([activeSub(), { ...activeSub(), id: "sub-2" }]);
+    const result = await start(input);
+    expect(result.ok).toBe(false);
+    expect(mocks.createSubscriptionCheckout).not.toHaveBeenCalled();
+    expect(state.upserts).toBe(0);
   });
 });

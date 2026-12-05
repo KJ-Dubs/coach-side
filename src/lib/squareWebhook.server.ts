@@ -423,7 +423,22 @@ export async function restoreSquareTeamBilling(teamId: string): Promise<SquareRe
       sub = (await square.getSubscription(row.square_subscription_id)).sub;
     } else if (row.square_customer_id) {
       const found = await square.searchSubscriptions({ customerId: row.square_customer_id });
-      const choice = chooseRestorableSubscription(found, row.square_checkout_variation_id ?? row.square_plan_variation_id ?? null);
+      // A coach's Square customer is shared across teams. Subscriptions already
+      // assigned to another team are not candidates for this pending checkout.
+      // Exclude them before uniqueness checks, but keep unlinked candidates
+      // subject to the existing ambiguity and verified team-match guards.
+      const ids = found.map((candidate) => candidate.id).filter(Boolean);
+      const linked = ids.length
+        ? await db.from("team_billing").select("team_id, square_subscription_id").in("square_subscription_id", ids).limit(1000)
+        : { data: [], error: null };
+      if (linked.error) throw new Error(`Could not verify Square subscription ownership: ${linked.error.message}`);
+      if ((linked.data?.length ?? 0) >= 1000) throw new Error("Square subscription ownership lookup exceeded its safe limit; no membership was changed.");
+      const linkedRows = (linked.data ?? []) as { team_id: string; square_subscription_id: string | null }[];
+      const otherTeamIds = new Set(
+        linkedRows.filter((billing) => billing.team_id !== teamId).map((billing) => billing.square_subscription_id),
+      );
+      const candidates = found.filter((candidate) => !otherTeamIds.has(candidate.id));
+      const choice = chooseRestorableSubscription(candidates, row.square_checkout_variation_id ?? row.square_plan_variation_id ?? null);
       if (choice.state === "ambiguous") {
         return { ok: false, state: "ambiguous", teamId, status: row.status ?? "free", modules: [], reason: "More than one Square subscription matches this customer and plan. No team was changed.", subscriptionId: null };
       }
