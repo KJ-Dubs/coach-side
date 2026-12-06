@@ -1,0 +1,2 @@
+CREATE FUNCTION public.reset_game_share_season_consent() RETURNS trigger LANGUAGE plpgsql SET search_path=public AS $$ BEGIN IF NEW.token IS DISTINCT FROM OLD.token THEN NEW.include_season_stats := false; END IF; RETURN NEW; END $$;
+CREATE TRIGGER reset_game_share_season_consent BEFORE UPDATE ON public.game_share_links FOR EACH ROW EXECUTE FUNCTION public.reset_game_share_season_consent();

@@ -190,6 +190,20 @@
       "when": 1796527260788,
       "tag": "0026_folder_share_confirmation_fail_closed",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796528696849,
+      "tag": "0027_game_share_opt_in_season_stats",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796528821221,
+      "tag": "0028_reset_season_consent_on_game_link_rotation",
+      "breakpoints": true
     }
   ]
 }

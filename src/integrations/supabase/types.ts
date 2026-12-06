@@ -2092,6 +2092,7 @@ export type Database = {
           created_at: string
           created_by: string
           game_id: string
+          include_season_stats: boolean
           token: string
         }
         ComputedFields: never
@@ -2099,12 +2100,14 @@ export type Database = {
           created_at?: string
           created_by: string
           game_id: string
+          include_season_stats?: boolean
           token: string
         }
         Update: {
           created_at?: string
           created_by?: string
           game_id?: string
+          include_season_stats?: boolean
           token?: string
         }
         Relationships: [
@@ -4244,6 +4247,7 @@ export type Database = {
         Args: { _actions: Json; _idx: number; _tokens: Json }
         Returns: Json
       }
+      game_report_season_source: { Args: { _token: string }; Returns: Json }
       game_visible: { Args: { _game: string }; Returns: boolean }
       get_invite: {
         Args: { _token: string }
@@ -4377,6 +4381,7 @@ export type Database = {
       practice_plan_coach: { Args: { _plan: string }; Returns: boolean }
       practice_plan_visible: { Args: { _plan: string }; Returns: boolean }
       public_game_report: { Args: { _token: string }; Returns: Json }
+      public_game_report_access: { Args: { _token: string }; Returns: Json }
       public_play_frames: {
         Args: { _play: string }
         Returns: {
@@ -4428,6 +4433,10 @@ export type Database = {
       set_game_share: {
         Args: { _action: string; _game: string }
         Returns: string
+      }
+      set_game_share_season: {
+        Args: { _game: string; _include: boolean }
+        Returns: boolean
       }
       set_my_username: {
         Args: { _bio: string; _display_name: string; _username: string }

@@ -333,3 +333,9 @@
 - [x] Lazy same-team season detail with weighted ratios, coverage/DNP gaps, prior baseline, full-game quarter disclosure and report links
 - [x] Report + team/single-player season tiles; 18 new tests; full suite 327 passed / 11 opt-in database checks skipped; automatic build/typecheck green
 - [x] Temporary test coach real game → saved report → season reads, mobile/desktop, filters, no-coordinate opponent event, PDF, cumulative/last5/report links, cached network-failure recovery verified; QA team removed; no publish
+
+## Public Game Report parity and opt-in season sharing
+- [x] Public canonical totals/count bubbles, period/player/opponent/map filters, coverage and shared comparison presentation
+- [x] Coach-only default-off per-link season consent; server-only token-scoped source with aggregate-only no-store public history; rotation resets consent
+- [x] 27 focused tests passed (5 actual database authorization checks); full suite 331 passed, 16 opt-in DB cases skipped; automatic build/typecheck green
+- [x] Signed-out 7/22 (31.8%), corrected 2PT, season consent on/off at same URL, weighted 8/23 season %, prior baseline, cumulative/last5, private-player-history denial, no private IDs/events in season response, mobile width and revoked denial verified; all six disposable QA teams removed; no publish

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BubbleButton, Pill } from "@/components/Bubbles";
+import { Switch } from "@/components/ui/switch";
 
 const urlFor = (token: string) => `${window.location.origin}/game-report/${token}`;
 
@@ -12,10 +13,11 @@ export function ShareGameButton({ gameId, size = "sm" }: { gameId: string; size?
   const key = ["game-share", gameId];
   const q = useQuery({
     queryKey: key,
-    queryFn: async () =>
-      ((await supabase.from("game_share_links").select("token").eq("game_id", gameId).maybeSingle()).data?.token as
-        | string
-        | undefined) ?? null,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("game_share_links").select("token,include_season_stats").eq("game_id", gameId).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
   });
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -35,7 +37,7 @@ export function ShareGameButton({ gameId, size = "sm" }: { gameId: string; size?
       const { data, error } = await supabase.rpc("set_game_share", { _game: gameId, _action: action });
       if (error) throw error;
       const token = (data as string | null) ?? null;
-      qc.setQueryData(key, token);
+      await qc.invalidateQueries({ queryKey: key });
       return token;
     } catch {
       toast.error("Couldn't update the share link");
@@ -56,7 +58,7 @@ export function ShareGameButton({ gameId, size = "sm" }: { gameId: string; size?
   };
 
   const share = async () => {
-    const token = q.data ?? (await act("ensure"));
+    const token = q.data?.token ?? (await act("ensure"));
     if (!token) return;
     await copy(token);
     if (typeof navigator.share === "function" && window.matchMedia("(pointer: coarse)").matches) {
@@ -64,8 +66,19 @@ export function ShareGameButton({ gameId, size = "sm" }: { gameId: string; size?
     }
   };
 
+  const setSeason = async (include: boolean) => {
+    if (include && !window.confirm("Anyone holding this link will be able to view this team's season game-by-game statistics. Individual player history is not included. Include Season Statistics?")) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc("set_game_share_season", { _game: gameId, _include: include });
+      if (error) throw error;
+      await qc.invalidateQueries({ queryKey: key });
+      toast.success(include ? "Team season statistics included" : "Season statistics hidden");
+    } catch { toast.error("Couldn't change season sharing"); } finally { setBusy(false); }
+  };
+
   return (
-    <div ref={ref} className="relative inline-flex items-center gap-1.5">
+    <div ref={ref} className="relative inline-flex max-w-full flex-wrap items-center justify-center gap-1.5">
       <BubbleButton size={size} tone="grape" disabled={busy} onClick={() => void share()}>
         Share Game
       </BubbleButton>
@@ -77,10 +90,16 @@ export function ShareGameButton({ gameId, size = "sm" }: { gameId: string; size?
           </BubbleButton>
         </>
       ) : null}
+      {q.data ? <div className="flex items-center gap-2 rounded-xl border border-border bg-surface-2 px-3 py-2">
+        <label htmlFor={`season-share-${gameId}`} className="text-xs font-bold">Include Season Statistics</label>
+        <Switch id={`season-share-${gameId}`} checked={q.data.include_season_stats} disabled={busy} onCheckedChange={v => void setSeason(v)} />
+      </div> : null}
       {open && q.data ? (
-        <div className="absolute right-0 top-full z-30 mt-1 flex w-52 flex-col gap-1 rounded-2xl border border-border bg-surface p-1.5 shadow-lg">
-          <BubbleButton size="sm" tone="neutral" onClick={() => { setOpen(false); void copy(q.data!); }}>Copy link</BubbleButton>
-          <BubbleButton size="sm" tone="neutral" onClick={() => { setOpen(false); window.open(urlFor(q.data!), "_blank", "noopener"); }}>Open shared report</BubbleButton>
+        <div className="absolute right-0 top-full z-30 mt-1 flex w-64 max-w-[90vw] flex-col gap-1 rounded-2xl border border-border bg-surface p-1.5 shadow-lg">
+          <Pill tone="muted">Season sharing: {q.data.include_season_stats ? "On · anyone with link" : "Off · game only"}</Pill>
+          <p className="rounded-xl border border-border p-2 text-xs">Season sharing exposes team game-by-game totals to anyone holding the link. Individual season history stays private.</p>
+          <BubbleButton size="sm" tone="neutral" onClick={() => { const token = q.data?.token; if (!token) return; setOpen(false); void copy(token); }}>Copy link</BubbleButton>
+          <BubbleButton size="sm" tone="neutral" onClick={() => { const token = q.data?.token; if (!token) return; setOpen(false); window.open(urlFor(token), "_blank", "noopener"); }}>Open shared report</BubbleButton>
           <BubbleButton size="sm" tone="neutral" disabled={busy} onClick={async () => { setOpen(false); const t = await act("rotate"); if (t) { await copy(t); toast.success("Old link turned off"); } }}>Replace link</BubbleButton>
           <BubbleButton size="sm" tone="flame" disabled={busy} onClick={async () => { setOpen(false); if (!confirm("Turn off sharing? The current link will stop working.")) return; await act("revoke"); toast.success("Sharing turned off"); }}>Turn off sharing</BubbleButton>
         </div>

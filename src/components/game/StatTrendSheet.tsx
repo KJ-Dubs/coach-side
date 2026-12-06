@@ -6,7 +6,7 @@ import { BubbleButton, Label, Pill, StatTile } from "@/components/Bubbles";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { fetchSeasonBundle } from "@/lib/data";
 import { fmtPct, fmtSplit } from "@/lib/stats";
-import { buildStatTrend, isRatioMetric, priorTrendRows, STAT_METRICS, statReading, trendSummary, type StatMetric, type StatReading, type StatScope } from "@/lib/statTrends";
+import { buildStatTrend, isRatioMetric, priorTrendRows, STAT_METRICS, statReading, trendSummary, type StatMetric, type StatReading, type StatScope, type TrendRow } from "@/lib/statTrends";
 import type { Game, GameEvent, Substitution } from "@/lib/types";
 
 export function formatStatReading(r: StatReading) {
@@ -19,8 +19,6 @@ type Props = {
   onClose: () => void; onResetPeriod?: (() => void) | undefined;
 };
 export function StatTrendSheet({ teamId, metric, scope = {}, scopeLabel = "Whole team", currentGame, currentEvents = [], currentSubs = [], onClose, onResetPeriod }: Props) {
-  const [range, setRange] = useState<"all" | "five">("all");
-  const [cumulative, setCumulative] = useState(false);
   const bundle = useQuery({ queryKey: ["season-bundle", "final", teamId], queryFn: () => fetchSeasonBundle({ finalOnly: true, teamId }), staleTime: 0 });
   // Replace selected-game server rows, never append pending/cached copies twice.
   const rows = useMemo(() => {
@@ -32,10 +30,26 @@ export function StatTrendSheet({ teamId, metric, scope = {}, scopeLabel = "Whole
       currentGame ? [...subs.filter(s => s.game_id !== currentGame.id), ...currentSubs] : subs,
       teamId, metric, { ...(scope.playerId ? { playerId: scope.playerId } : {}), opponent: !!scope.opponent });
   }, [bundle.data, currentGame, currentEvents, currentSubs, teamId, metric, scope.playerId, scope.opponent]);
-  const season = trendSummary(rows);
-  const recent = trendSummary(rows.slice(-5));
   const selected = currentGame ?? rows.at(-1)?.game;
   const current = currentGame ? statReading(currentGame, currentEvents, metric, scope) : rows.at(-1)?.played ? rows.at(-1)?.reading : undefined;
+  return <StatTrendPresentation rows={rows} metric={metric} scope={scope} scopeLabel={scopeLabel}
+    selected={selected} current={current} selectedLabel={currentGame ? "Selected" : "Latest"}
+    loading={bundle.isPending} failed={bundle.isError} retry={() => void bundle.refetch()}
+    onClose={onClose} onResetPeriod={onResetPeriod} />;
+}
+
+export function StatTrendPresentation({ rows, metric, scope = {}, scopeLabel = "Whole team", selected, current,
+  selectedLabel = "Selected", loading = false, failed = false, retry, onClose, onResetPeriod,
+  privateLinks = true, unavailable }: {
+  rows: TrendRow[]; metric: StatMetric; scope?: StatScope; scopeLabel?: string;
+  selected?: Game | undefined; current?: StatReading | undefined; selectedLabel?: string;
+  loading?: boolean; failed?: boolean; retry?: (() => void) | undefined;
+  onClose: () => void; onResetPeriod?: (() => void) | undefined; privateLinks?: boolean; unavailable?: string | undefined;
+}) {
+  const [range, setRange] = useState<"all" | "five">("all");
+  const [cumulative, setCumulative] = useState(false);
+  const season = trendSummary(rows);
+  const recent = trendSummary(rows.slice(-5));
   // Prior baseline never contains the selected game or later games.
   const priorRows = priorTrendRows(rows, selected);
   const baseline = trendSummary(priorRows, selected?.id);
@@ -62,11 +76,11 @@ export function StatTrendSheet({ teamId, metric, scope = {}, scopeLabel = "Whole
         <SheetDescription className="rounded-xl border border-border px-3 py-2">{scopeLabel} · Same team / season · Final games only</SheetDescription>
       </SheetHeader>
       <div className="mb-3 flex flex-wrap gap-2">
-        <Pill tone="grape">{selected ? `${currentGame ? "Selected" : "Latest"} game · ${selected.opponent}` : "No final games"}: {current ? formatStatReading(current) : "—"}</Pill>
+        <Pill tone="grape">{selected ? `${selectedLabel} game · ${selected.opponent}` : "No final games"}: {current ? formatStatReading(current) : "—"}</Pill>
         {selected?.status !== "final" && selected ? <Pill tone="flame">In progress · excluded from season</Pill> : null}
         {scope.quarter !== undefined ? <><Pill tone="flame">Period {scope.quarter} selected · benchmarks are full games</Pill><BubbleButton size="sm" onClick={onResetPeriod}>All periods</BubbleButton></> : null}
       </div>
-      {bundle.isPending ? <Pill>Loading season…</Pill> : bundle.isError ? <div className="rounded-xl border border-border p-3"><Pill tone="flame">Season unavailable · current report remains available</Pill><BubbleButton size="sm" onClick={() => void bundle.refetch()}>Retry</BubbleButton></div> : <>
+      {unavailable ? <Pill tone="muted">{unavailable}</Pill> : loading ? <Pill>Loading season…</Pill> : failed ? <div className="rounded-xl border border-border p-3"><Pill tone="flame">Season unavailable · current report remains available</Pill><BubbleButton size="sm" onClick={() => retry?.()}>Retry</BubbleButton></div> : <>
         <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <StatTile label="Season recorded" value={isRatioMetric(metric) ? fmtSplit(recordedSplit) : recorded} hint="Includes recorded partial games" />
           <StatTile label={isRatioMetric(metric) ? "Season weighted %" : "Per game"} value={avg(season.average)} hint={`${season.games} fully tracked games`} />
@@ -94,7 +108,7 @@ export function StatTrendSheet({ teamId, metric, scope = {}, scopeLabel = "Whole
         </div>
         <div className="max-h-60 overflow-auto rounded-xl border border-border bg-surface-2 p-2">
           <table className="w-full text-left text-xs"><caption className="mb-2 rounded-lg border border-border p-2 text-left font-bold">Game-by-game · full games</caption><thead><tr><th className="p-2">Date / Opponent</th><th className="p-2">Recorded</th><th className="p-2">Coverage</th></tr></thead><tbody>
-            {visible.map(r => <tr key={r.game.id} className="border-t border-border"><td className="p-2"><Link to="/review/$gameId" params={{ gameId: r.game.id }} className="inline-flex rounded-lg border border-border px-2 py-1 text-grape" onClick={onClose}>{r.game.game_date} · {r.game.opponent}</Link></td><td className="p-2">{r.played ? formatStatReading(r.reading) : "—"}</td><td className="p-2">{!r.played ? "DNP / no participation recorded" : r.reading.status === "full" ? "Full" : r.reading.status === "none" ? "Not tracked" : "Partial"}</td></tr>)}
+            {visible.map(r => <tr key={r.game.id} className="border-t border-border"><td className="p-2">{privateLinks ? <Link to="/review/$gameId" params={{ gameId: r.game.id }} className="inline-flex rounded-lg border border-border px-2 py-1 text-grape" onClick={onClose}>{r.game.game_date} · {r.game.opponent}</Link> : <span className="inline-flex rounded-lg border border-border px-2 py-1">{r.game.game_date} · {r.game.opponent}</span>}</td><td className="p-2">{r.played ? formatStatReading(r.reading) : "—"}</td><td className="p-2">{!r.played ? "DNP / no participation recorded" : r.reading.status === "full" ? "Full" : r.reading.status === "none" ? "Not tracked" : "Partial"}</td></tr>)}
           </tbody></table>
         </div>
       </>}
