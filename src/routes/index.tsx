@@ -4,9 +4,12 @@ import { Landing } from "@/components/marketing/Landing";
 import { Panel, Pill } from "@/components/Bubbles";
 import { useAuth } from "@/lib/auth";
 import { consumePendingInvite } from "@/lib/pendingInvite";
+import { getPublicLibraryStats } from "@/lib/publicPlay.functions";
+import { buildHomepageJsonLd } from "@/lib/marketingData";
 
 export const Route = createFileRoute("/")({
   staticData: { sitemap: true },
+  loader: async () => getPublicLibraryStats(),
   head: () => ({
     meta: [
       { title: "CoachSide — Basketball Play Maker, Locker Room & GameDay Stats" },
@@ -28,11 +31,16 @@ export const Route = createFileRoute("/")({
       { name: "twitter:image", content: "https://coachside.live/og-cover.png" },
     ],
     links: [{ rel: "canonical", href: "https://coachside.live/" }],
+    scripts: buildHomepageJsonLd().map((schema) => ({
+      type: "application/ld+json",
+      children: JSON.stringify(schema),
+    })),
   }),
   component: HomePage,
 });
 
 function HomePage() {
+  const { publishedPlays } = Route.useLoaderData();
   const { session, ready } = useAuth();
   const navigate = useNavigate();
 
@@ -46,7 +54,7 @@ function HomePage() {
     navigate({ to: "/dashboard", replace: true });
   }, [ready, session, navigate]);
 
-  if (!ready || session) {
+  if (session) {
     return (
       <main className="flex min-h-screen items-start justify-center px-3 py-6">
         <Panel className="p-4">
@@ -56,5 +64,5 @@ function HomePage() {
     );
   }
 
-  return <Landing />;
+  return <Landing publishedPlayCount={publishedPlays} />;
 }

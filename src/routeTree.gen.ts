@@ -11,7 +11,10 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
+import { Route as AboutRouteImport } from './routes/about'
 import { Route as AuthRouteImport } from './routes/auth'
+import { Route as BillingRouteImport } from './routes/billing'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as AuthenticatedAchievementsRouteImport } from './routes/_authenticated/achievements'
 import { Route as AuthenticatedBoardRouteImport } from './routes/_authenticated/board'
@@ -29,6 +32,8 @@ import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedToolsRouteImport } from './routes/_authenticated/tools'
 import { Route as AuthenticatedWelcomeRouteImport } from './routes/_authenticated/welcome'
 import { Route as CoachUsernameRouteImport } from './routes/coach.$username'
+import { Route as CompareEliteHoopsRouteImport } from './routes/compare.elite-hoops'
+import { Route as CompareIcoachbasketballRouteImport } from './routes/compare.icoachbasketball'
 import { Route as DrillsDrillIdRouteImport } from './routes/drills.$drillId'
 import { Route as FolderShareTokenRouteImport } from './routes/folder-share.$token'
 import { Route as GameReportTokenRouteImport } from './routes/game-report.$token'
@@ -82,9 +87,24 @@ const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
   id: '/_authenticated',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AboutRoute = AboutRouteImport.update({
+  id: '/about',
+  path: '/about',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthRoute = AuthRouteImport.update({
   id: '/auth',
   path: '/auth',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BillingRoute = BillingRouteImport.update({
+  id: '/billing',
+  path: '/billing',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
@@ -171,6 +191,16 @@ const AuthenticatedWelcomeRoute = AuthenticatedWelcomeRouteImport.update({
 const CoachUsernameRoute = CoachUsernameRouteImport.update({
   id: '/coach/$username',
   path: '/coach/$username',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CompareEliteHoopsRoute = CompareEliteHoopsRouteImport.update({
+  id: '/compare/elite-hoops',
+  path: '/compare/elite-hoops',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CompareIcoachbasketballRoute = CompareIcoachbasketballRouteImport.update({
+  id: '/compare/icoachbasketball',
+  path: '/compare/icoachbasketball',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DrillsDrillIdRoute = DrillsDrillIdRouteImport.update({
@@ -404,7 +434,10 @@ const ApiPublicLockerTokenCalendarRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/about': typeof AboutRoute
   '/auth': typeof AuthRoute
+  '/billing': typeof BillingRoute
+  '/privacy': typeof PrivacyRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/achievements': typeof AuthenticatedAchievementsRoute
   '/board': typeof AuthenticatedBoardRoute
@@ -422,6 +455,8 @@ export interface FileRoutesByFullPath {
   '/tools': typeof AuthenticatedToolsRoute
   '/welcome': typeof AuthenticatedWelcomeRoute
   '/coach/$username': typeof CoachUsernameRoute
+  '/compare/elite-hoops': typeof CompareEliteHoopsRoute
+  '/compare/icoachbasketball': typeof CompareIcoachbasketballRoute
   '/drills/$drillId': typeof DrillsDrillIdRoute
   '/folder-share/$token': typeof FolderShareTokenRoute
   '/game-report/$token': typeof GameReportTokenRoute
@@ -468,7 +503,10 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/about': typeof AboutRoute
   '/auth': typeof AuthRoute
+  '/billing': typeof BillingRoute
+  '/privacy': typeof PrivacyRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/achievements': typeof AuthenticatedAchievementsRoute
   '/board': typeof AuthenticatedBoardRoute
@@ -486,6 +524,8 @@ export interface FileRoutesByTo {
   '/tools': typeof AuthenticatedToolsRoute
   '/welcome': typeof AuthenticatedWelcomeRoute
   '/coach/$username': typeof CoachUsernameRoute
+  '/compare/elite-hoops': typeof CompareEliteHoopsRoute
+  '/compare/icoachbasketball': typeof CompareIcoachbasketballRoute
   '/drills/$drillId': typeof DrillsDrillIdRoute
   '/folder-share/$token': typeof FolderShareTokenRoute
   '/game-report/$token': typeof GameReportTokenRoute
@@ -534,7 +574,10 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
+  '/about': typeof AboutRoute
   '/auth': typeof AuthRoute
+  '/billing': typeof BillingRoute
+  '/privacy': typeof PrivacyRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/_authenticated/achievements': typeof AuthenticatedAchievementsRoute
   '/_authenticated/board': typeof AuthenticatedBoardRoute
@@ -552,6 +595,8 @@ export interface FileRoutesById {
   '/_authenticated/tools': typeof AuthenticatedToolsRoute
   '/_authenticated/welcome': typeof AuthenticatedWelcomeRoute
   '/coach/$username': typeof CoachUsernameRoute
+  '/compare/elite-hoops': typeof CompareEliteHoopsRoute
+  '/compare/icoachbasketball': typeof CompareIcoachbasketballRoute
   '/drills/$drillId': typeof DrillsDrillIdRoute
   '/folder-share/$token': typeof FolderShareTokenRoute
   '/game-report/$token': typeof GameReportTokenRoute
@@ -600,7 +645,10 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/about'
     | '/auth'
+    | '/billing'
+    | '/privacy'
     | '/sitemap.xml'
     | '/achievements'
     | '/board'
@@ -618,6 +666,8 @@ export interface FileRouteTypes {
     | '/tools'
     | '/welcome'
     | '/coach/$username'
+    | '/compare/elite-hoops'
+    | '/compare/icoachbasketball'
     | '/drills/$drillId'
     | '/folder-share/$token'
     | '/game-report/$token'
@@ -664,7 +714,10 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/about'
     | '/auth'
+    | '/billing'
+    | '/privacy'
     | '/sitemap.xml'
     | '/achievements'
     | '/board'
@@ -682,6 +735,8 @@ export interface FileRouteTypes {
     | '/tools'
     | '/welcome'
     | '/coach/$username'
+    | '/compare/elite-hoops'
+    | '/compare/icoachbasketball'
     | '/drills/$drillId'
     | '/folder-share/$token'
     | '/game-report/$token'
@@ -729,7 +784,10 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/_authenticated'
+    | '/about'
     | '/auth'
+    | '/billing'
+    | '/privacy'
     | '/sitemap.xml'
     | '/_authenticated/achievements'
     | '/_authenticated/board'
@@ -747,6 +805,8 @@ export interface FileRouteTypes {
     | '/_authenticated/tools'
     | '/_authenticated/welcome'
     | '/coach/$username'
+    | '/compare/elite-hoops'
+    | '/compare/icoachbasketball'
     | '/drills/$drillId'
     | '/folder-share/$token'
     | '/game-report/$token'
@@ -795,9 +855,14 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
+  AboutRoute: typeof AboutRoute
   AuthRoute: typeof AuthRoute
+  BillingRoute: typeof BillingRoute
+  PrivacyRoute: typeof PrivacyRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   CoachUsernameRoute: typeof CoachUsernameRoute
+  CompareEliteHoopsRoute: typeof CompareEliteHoopsRoute
+  CompareIcoachbasketballRoute: typeof CompareIcoachbasketballRoute
   DrillsDrillIdRoute: typeof DrillsDrillIdRoute
   FolderShareTokenRoute: typeof FolderShareTokenRoute
   GameReportTokenRoute: typeof GameReportTokenRoute
@@ -837,11 +902,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/about': {
+      id: '/about'
+      path: '/about'
+      fullPath: '/about'
+      preLoaderRoute: typeof AboutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/auth': {
       id: '/auth'
       path: '/auth'
       fullPath: '/auth'
       preLoaderRoute: typeof AuthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/billing': {
+      id: '/billing'
+      path: '/billing'
+      fullPath: '/billing'
+      preLoaderRoute: typeof BillingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sitemap.xml': {
@@ -961,6 +1047,20 @@ declare module '@tanstack/react-router' {
       path: '/coach/$username'
       fullPath: '/coach/$username'
       preLoaderRoute: typeof CoachUsernameRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/compare/elite-hoops': {
+      id: '/compare/elite-hoops'
+      path: '/compare/elite-hoops'
+      fullPath: '/compare/elite-hoops'
+      preLoaderRoute: typeof CompareEliteHoopsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/compare/icoachbasketball': {
+      id: '/compare/icoachbasketball'
+      path: '/compare/icoachbasketball'
+      fullPath: '/compare/icoachbasketball'
+      preLoaderRoute: typeof CompareIcoachbasketballRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/drills/$drillId': {
@@ -1353,9 +1453,14 @@ const AuthenticatedRouteRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
+  AboutRoute: AboutRoute,
   AuthRoute: AuthRoute,
+  BillingRoute: BillingRoute,
+  PrivacyRoute: PrivacyRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   CoachUsernameRoute: CoachUsernameRoute,
+  CompareEliteHoopsRoute: CompareEliteHoopsRoute,
+  CompareIcoachbasketballRoute: CompareIcoachbasketballRoute,
   DrillsDrillIdRoute: DrillsDrillIdRoute,
   FolderShareTokenRoute: FolderShareTokenRoute,
   GameReportTokenRoute: GameReportTokenRoute,

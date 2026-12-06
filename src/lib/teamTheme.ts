@@ -62,7 +62,7 @@ export function teamThemeVariables(team: Pick<Team, "primary_color" | "secondary
 
 /** Only these paths opt out; this never grants access or changes active team state. */
 export function teamThemeEnabled(path: string) {
-  return !/^\/(auth|library|coach|kpi|launch-qa)(\/|$)/.test(path) && path !== "/";
+  return !/^\/(auth|library|coach|kpi|launch-qa|about|privacy|billing|compare)(\/|$)/.test(path) && path !== "/";
 }
 
 export function defaultPickerColors(): [string, string] {

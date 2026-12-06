@@ -19,6 +19,10 @@ export type PublicPlaySeo = {
   tags: string[];
 };
 
+export type PublicLibraryStats = {
+  publishedPlays: number;
+};
+
 /** Session-free public client; reads only what the anon-granted library RPC returns. */
 export function publicLibraryClient() {
   const key = process.env["SUPABASE_PUBLISHABLE_KEY"]!;
@@ -70,3 +74,24 @@ export const getPublicPlaySeo = createServerFn({ method: "GET" })
       tags: arr(row["tags"]),
     };
   });
+
+/** Live count of published plays in the public CoachSide Library (anon-safe, no user or private team data). */
+export const getPublicLibraryStats = createServerFn({ method: "GET" }).handler(
+  async (): Promise<PublicLibraryStats> => {
+    try {
+      const sb = publicLibraryClient();
+      const { count, error } = await sb
+        .rpc("library_feed" as never, { _creator: null } as never, { count: "exact" })
+        .select("id")
+        .limit(1);
+      if (error) {
+        console.error("library_feed count", error.message);
+        return { publishedPlays: 0 };
+      }
+      return { publishedPlays: typeof count === "number" && count > 0 ? count : 0 };
+    } catch (err) {
+      console.error("library_feed count failed", err);
+      return { publishedPlays: 0 };
+    }
+  },
+);
