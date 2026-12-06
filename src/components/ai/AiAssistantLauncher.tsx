@@ -31,6 +31,7 @@ function CoachAiLauncher() {
   const [upsellOpen, setUpsellOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [prompt, setPrompt] = useState<string | null>(null);
+  const [requestedTeamId, setRequestedTeamId] = useState<string | null>(null);
   const fabRef = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
 
@@ -58,12 +59,13 @@ function CoachAiLauncher() {
 
   useEffect(
     () =>
-      onOpenAiAssistant((p) => {
+      onOpenAiAssistant((p, teamId) => {
         if (lockedRef.current) {
           setUpsellOpen(true);
           return;
         }
         setPrompt(p);
+        setRequestedTeamId(teamId);
         setMounted(true);
         setOpen(true);
       }),
@@ -129,6 +131,7 @@ function CoachAiLauncher() {
             available={available}
             entitledTeamIds={entitledTeamIds}
             initialPrompt={prompt}
+            requestedTeamId={requestedTeamId}
             onPromptUsed={() => setPrompt(null)}
           />
         </Suspense>

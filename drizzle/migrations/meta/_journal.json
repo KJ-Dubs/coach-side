@@ -155,6 +155,20 @@
       "when": 1796412131534,
       "tag": "0021_square_webhook_recovery_diagnostics",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796520274593,
+      "tag": "0022_feature_controls_and_coach_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796520374444,
+      "tag": "0023_coach_play_alignment_presets",
+      "breakpoints": true
     }
   ]
 }

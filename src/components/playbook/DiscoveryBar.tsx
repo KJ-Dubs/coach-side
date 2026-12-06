@@ -1,14 +1,15 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { BubbleButton, Label, Panel, TextInput } from "@/components/Bubbles";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DISCOVERY_FILTERS, DISCOVERY_SECTIONS, SORTS, type SortKey } from "@/lib/playbookFilters";
 
-export function DiscoveryBar({ query, onQuery, sort, onSort, selected, onToggle, onClear, counts, total, results }: {
+export function DiscoveryBar({ query, onQuery, sort, onSort, selected, onToggle, onClear, counts, total, results, aiFinder }: {
   query: string; onQuery: (value: string) => void;
   sort: SortKey; onSort: (value: SortKey) => void;
   selected: string[]; onToggle: (key: string) => void; onClear: () => void;
   counts: Map<string, number>; total: number; results: number;
+  aiFinder?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const labels = DISCOVERY_FILTERS.filter((f) => selected.includes(f.key)).map((f) => f.label).join(" · ");
@@ -63,8 +64,11 @@ export function DiscoveryBar({ query, onQuery, sort, onSort, selected, onToggle,
         </p>
         <BubbleButton size="sm" tone="ghost" className="shrink-0 border-transparent bg-transparent shadow-none" onClick={onClear}>Clear</BubbleButton>
       </div> : null}
-      <div className="rounded-lg bg-surface-2/60 px-2 py-1 text-xs font-semibold text-muted-foreground" role="status">
-        {results} of {total} {total === 1 ? "play" : "plays"}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1 rounded-lg bg-surface-2/60 px-2 py-1 text-xs font-semibold text-muted-foreground" role="status">
+          {results} of {total} {total === 1 ? "play" : "plays"}
+        </div>
+        {aiFinder}
       </div>
     </Panel>
   );

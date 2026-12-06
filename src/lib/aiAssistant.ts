@@ -7,13 +7,16 @@ export const AI_AVAILABILITY_KEY = ["ai-assistant-availability"] as const;
 const OPEN_EVENT = "coachside:open-ai-assistant";
 
 /** Open the native CoachSide AI Assistant from anywhere in the coach app. */
-export function openAiAssistant(prompt?: string) {
+export function openAiAssistant(prompt?: string, teamId?: string | null) {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { prompt: prompt ?? null } }));
+  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { prompt: prompt ?? null, teamId: teamId ?? null } }));
 }
 
-export function onOpenAiAssistant(fn: (prompt: string | null) => void) {
-  const handler = (e: Event) => fn(((e as CustomEvent).detail?.prompt as string | null) ?? null);
+export function onOpenAiAssistant(fn: (prompt: string | null, teamId: string | null) => void) {
+  const handler = (e: Event) => fn(
+    ((e as CustomEvent).detail?.prompt as string | null) ?? null,
+    ((e as CustomEvent).detail?.teamId as string | null) ?? null,
+  );
   window.addEventListener(OPEN_EVENT, handler);
   return () => window.removeEventListener(OPEN_EVENT, handler);
 }

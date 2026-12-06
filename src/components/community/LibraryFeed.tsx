@@ -22,6 +22,10 @@ import { searchScore, DEFENSES, OUTCOMES, CONCEPTS, normalizeIndex } from "@/lib
 import { setPlayOfTheDayAndNotify } from "@/lib/notifications.functions";
 import { useIsAppAdmin } from "@/lib/useIsAppAdmin";
 import { PLAY_CATEGORIES, normalizeCategory } from "@/lib/types";
+import { AiPlayFinderButton } from "@/components/playbook/AiPlayFinderButton";
+import { useCurrentTeam } from "@/lib/teamContext";
+import { useCoachExperiencePreferences, useFeatureControls } from "@/lib/useExperience";
+import { PLAY_COLLECTIONS, playCoachingCue, rankEnhancedPlays } from "@/lib/enhancedDiscovery";
 
 /**
  * The CoachSide Library feed. Renders for signed-out visitors (public browse)
@@ -36,6 +40,12 @@ export function LibraryFeed({
 }) {
   const { user } = useAuth();
   const { access } = useAccess();
+  const currentTeam = useCurrentTeam();
+  const discoveryControls = useFeatureControls(currentTeam.teamId);
+  const experience = useCoachExperiencePreferences();
+  const enhancedDiscovery =
+    discoveryControls.isEnabled("enhanced_discovery") &&
+    !experience.preferences.hiddenFeatureKeys.includes("enhanced_discovery");
   const isCoach = !!user && !resolveRole(access).isPlayerOnly;
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
@@ -44,6 +54,7 @@ export function LibraryFeed({
   const [outcome, setOutcome] = useState("Any");
   const [sort, setSort] = useState<LibrarySort>("featured");
   const [showFilters, setShowFilters] = useState(false);
+  const [collection, setCollection] = useState<string | null>(null);
 
   const feed = useQuery({
     queryKey: ["library-feed", creator ?? null],
@@ -57,7 +68,9 @@ export function LibraryFeed({
   const { isAdmin } = useIsAppAdmin();
 
   const shown = useMemo(() => {
+    const activeCollection = PLAY_COLLECTIONS.find((item) => item.key === collection);
     const list = (feed.data ?? []).filter((p) => {
+      if (activeCollection && !activeCollection.match(libraryPlayAsPlay(p))) return false;
       if (category !== "All" && normalizeCategory(p.category) !== category) return false;
       const ix = normalizeIndex(p);
       if (situation !== "Any" && !ix.concepts.includes(situation) && p.situation !== situation) return false;
@@ -84,6 +97,9 @@ export function LibraryFeed({
       );
     });
     if (query.trim()) {
+      if (enhancedDiscovery) return rankEnhancedPlays(list.map(libraryPlayAsPlay), query).map((ranked) =>
+        list.find((item) => item.id === ranked.id)!,
+      );
       return [...list].sort(
         (a, b) =>
           searchScore({ ...b, creator: b.author_label }, query) -
@@ -91,7 +107,7 @@ export function LibraryFeed({
       );
     }
     return sortLibrary(list, sort);
-  }, [feed.data, category, situation, defense, outcome, query, sort]);
+  }, [feed.data, category, situation, defense, outcome, query, sort, collection, enhancedDiscovery]);
 
   /** Built only from the coach's own hearts — never from private team data. */
   const recommended = useMemo(() => {
@@ -147,6 +163,7 @@ export function LibraryFeed({
           <Pill tone="muted" className="ml-auto">
             {shown.length} {shown.length === 1 ? "play" : "plays"}
           </Pill>
+          <AiPlayFinderButton query={query} teamId={currentTeam.teamId} />
         </div>
         {showFilters ? (
           <div className="flex flex-col gap-2">
@@ -160,6 +177,23 @@ export function LibraryFeed({
         )}
       </Panel>
 
+      {enhancedDiscovery ? (
+        <Panel className="flex flex-col gap-2" aria-label="Play collections">
+          <Label>Collections from real Library plays</Label>
+          <div className="flex flex-wrap gap-2">
+            {PLAY_COLLECTIONS.map((item) => {
+              const count = (feed.data ?? []).filter((play) => item.match(libraryPlayAsPlay(play))).length;
+              if (!count) return null;
+              return <BubbleButton key={item.key} size="sm" tone={collection === item.key ? "grape" : "neutral"}
+                onClick={() => setCollection((current) => current === item.key ? null : item.key)}>
+                {item.label} · {count}
+              </BubbleButton>;
+            })}
+          </div>
+          {collection ? <InfoPanel>{PLAY_COLLECTIONS.find((item) => item.key === collection)?.hint}</InfoPanel> : null}
+        </Panel>
+      ) : null}
+
       {recommended.length ? (
         <Panel className="flex flex-col gap-3">
           <div className="text-center">
@@ -168,7 +202,7 @@ export function LibraryFeed({
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {recommended.map((r) => (
-              <LibraryCard key={r.play.id} play={r.play} variant={variant} isCoach={isCoach} isAdmin={false} />
+              <LibraryCard key={r.play.id} play={r.play} variant={variant} isCoach={isCoach} isAdmin={false} enhanced={enhancedDiscovery} />
             ))}
           </div>
         </Panel>
@@ -187,6 +221,7 @@ export function LibraryFeed({
             variant={variant}
             isCoach={isCoach}
             isAdmin={isAdmin}
+            enhanced={enhancedDiscovery}
           />
         ))}
       </div>
@@ -222,11 +257,13 @@ function LibraryCard({
   variant,
   isCoach,
   isAdmin,
+  enhanced = false,
 }: {
   play: LibraryPlay;
   variant: "app" | "public";
   isCoach: boolean;
   isAdmin: boolean;
+  enhanced?: boolean;
 }) {
   const qc = useQueryClient();
   const feature = useMutation({
@@ -294,7 +331,7 @@ function LibraryCard({
       </Link>
 
 
-      <InfoPanel className="py-2 text-center text-xs">{meta}</InfoPanel>
+      <InfoPanel className="py-2 text-center text-xs">{enhanced ? (playCoachingCue(libraryPlayAsPlay(play)) || meta) : meta}</InfoPanel>
 
       {tags.length ? (
         <div className="flex flex-wrap justify-center gap-1.5">

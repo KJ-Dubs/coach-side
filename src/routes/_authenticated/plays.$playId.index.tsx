@@ -71,6 +71,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { addHalfCourtDefense } from "@/lib/playDefense";
+import { PlaymakerShortcutsPanel } from "@/components/playmaker/PlaymakerShortcutsPanel";
+import { useCoachExperiencePreferences, useFeatureControls } from "@/lib/useExperience";
 
 export const Route = createFileRoute("/_authenticated/plays/$playId/")({
   staticData: { sitemap: false },
@@ -144,6 +146,11 @@ function PlayDesignerPage() {
   const framesQ = useQuery({ queryKey: ["frames", playId], queryFn: () => fetchFrames(playId) });
   const me = useMe();
   const canEdit = play.data ? isPlayOwner(play.data, me.user?.id ?? null) : false;
+  const featureControls = useFeatureControls(play.data?.team_id ?? null);
+  const experience = useCoachExperiencePreferences();
+  const shortcutsEnabled =
+    featureControls.isEnabled("playmaker_shortcuts") &&
+    !experience.preferences.hiddenFeatureKeys.includes("playmaker_shortcuts");
   const authorLabel = useQuery({
     queryKey: ["coach-label", play.data?.created_by],
     queryFn: () => fetchCoachLabel(play.data?.created_by),
@@ -1195,6 +1202,17 @@ function PlayDesignerPage() {
         </div>
 
         <div className="flex flex-col gap-3">
+          {canEdit && shortcutsEnabled ? (
+            <PlaymakerShortcutsPanel
+              frame={frame}
+              frames={frames}
+              branch={branchGroup && branchKey ? { group: branchGroup.group, key: branchKey } : null}
+              seq={seqNumber}
+              onFrames={(next) => { setFrames(next); resetPlay(); }}
+              onPatchFrame={patchFrame}
+              onDuplicated={() => { setShowSeqPicker(false); goToSequence(activeIdx + 1); }}
+            />
+          ) : null}
           {canEdit ? (
             <PlayIndexSheet
               value={index}

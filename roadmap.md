@@ -1,5 +1,16 @@
 # CourtSide Coach — production pass roadmap
 
+## Controlled feature rollout and coaching enhancements
+- [x] A: owner-only Off/Beta/On feature controls, beta grants, separate AI-enhancements kill switch, audit history and per-coach experience preferences
+- [x] B/H: deterministic authorized AI Play Finder in Playbook/Library and the native assistant, with existing-search fallback and selected-team isolation
+- [x] C: low-risk Playmaker formations, reusable account alignments, full-play mirror, contextual sequence duplication and setup notes; existing OPTION conditions/index suggestions reused
+- [x] D: opt-in enhanced discovery ranking, synonyms, saved-metadata cues and collections built only from real plays
+- [ ] E/H: preview-first AI practice drafts with sourced plays/drills, editable confirmation writes and read-only scoped stats; flag remains Off
+- [ ] F: optional moderated public-play coach discussions; flag remains Off
+- [ ] G: editable five-player rotation MVP with validation and no automatic live-game changes; flag remains Off
+- [ ] C follow-up: reusable action-template library; no engine rewrite attempted
+- [x] Verify owner Off/Beta audit, per-coach persistence/reset, selected-team isolation and unchanged billing; all enhancements restored Off and no production publish
+
 ## Second-team checkout recovery
 - [x] Reproduce shared-customer recovery failures and exclude subscriptions already linked to other teams without changing paid records
 - [x] Verify checkout reuse, unlinked subscription recovery, ambiguity/error blocking and shared recovery callers; 278 tests pass, no live purchases or membership changes

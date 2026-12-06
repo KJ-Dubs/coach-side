@@ -151,8 +151,10 @@ export function indexToRow(i: PlayIndex) {
 
 /* ------------ suggestions read from the coach's own drawing ------------ */
 
-function feet(p: { x: number; y: number }) {
-  return { x: p.x * 94, y: p.y * 50 };
+function feet(p: { x: number; y: number }, attackBasket: string) {
+  // Saved geometry is logical right-attack; the editor rotates left-attack only for display.
+  const displayed = attackBasket === "left" ? { x: 1 - p.x, y: 1 - p.y } : p;
+  return { x: displayed.x * 94, y: displayed.y * 50 };
 }
 
 function rimFor(attackBasket: string) {
@@ -179,8 +181,8 @@ export function suggestFromFrames(
   for (const f of frames) {
     for (const a of f.actions ?? []) {
       const pts = a.points ?? [];
-      const end = pts.length ? feet(pts[pts.length - 1]!) : null;
-      const start = pts.length ? feet(pts[0]!) : null;
+      const end = pts.length ? feet(pts[pts.length - 1]!, attackBasket) : null;
+      const start = pts.length ? feet(pts[0]!, attackBasket) : null;
       if (a.type === "screen") {
         actions.add("Off-ball screen");
         tags.add("screening");

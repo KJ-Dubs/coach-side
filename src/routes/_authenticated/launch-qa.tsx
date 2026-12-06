@@ -14,6 +14,7 @@ import { useIsAppAdmin } from "@/lib/useIsAppAdmin";
 import { AiDiagnosticsPanel } from "@/components/admin/AiDiagnosticsPanel";
 import { AuthPersistencePanel } from "@/components/admin/AuthPersistencePanel";
 import { BillingDiagnosticsPanel } from "@/components/admin/BillingDiagnosticsPanel";
+import { FeatureControlsPanel } from "@/components/admin/FeatureControlsPanel";
 import {
   getLaunchQa,
   grantPilotAccess,
@@ -336,6 +337,7 @@ function LaunchQaPage() {
             </div>
           </Panel>
 
+          <FeatureControlsPanel />
           <AuthPersistencePanel />
           <AiDiagnosticsPanel />
         </div>

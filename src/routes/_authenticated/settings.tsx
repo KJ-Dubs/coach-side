@@ -1,4 +1,5 @@
 import { SeasonPanel } from "@/components/team/SeasonPanel";
+import { ExperiencePreferencesPanel } from "@/components/settings/ExperiencePreferencesPanel";
 import { resolveRole, useAccess } from "@/lib/access";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -92,6 +93,10 @@ function SettingsPage() {
             void queryClient.invalidateQueries({ queryKey: ["org"] });
           }}
         />
+
+        <div id="customize-experience" className="scroll-mt-24">
+          <ExperiencePreferencesPanel />
+        </div>
 
         <div id="public-coach-profile" className="scroll-mt-24">
           <PublicProfilePanel />

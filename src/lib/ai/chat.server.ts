@@ -157,6 +157,15 @@ export async function handleAiChat(request: Request): Promise<Response> {
   if (!config.apiKey) return fail(503, "AI_UNAVAILABLE", AI_SETUP_MESSAGE);
   if (!(await readAssistantEnabled(db))) return fail(503, "AI_UNAVAILABLE", AI_SETUP_MESSAGE);
 
+  let playFinderEnabled = false;
+  if (teamId) {
+    const flag = await db.rpc("feature_control_enabled", {
+      _feature_key: "ai_play_search",
+      _team_id: teamId,
+    });
+    playFinderEnabled = !flag.error && flag.data === true;
+  }
+
   // Prompt and attachment guards.
   const text = body.message.parts
     .filter((p) => p.type === "text")
@@ -245,7 +254,13 @@ export async function handleAiChat(request: Request): Promise<Response> {
     console.error("[ai] could not save user message", saveErr.message);
 
   const messages = [...history, body.message as unknown as UIMessage];
-  const tools = buildAssistantTools({ db, userId, conversationId: body.conversationId });
+  const tools = buildAssistantTools({
+    db,
+    userId,
+    conversationId: body.conversationId,
+    selectedTeamId: teamId,
+    playFinderEnabled,
+  });
   const requestType = files.some((f) => f.mediaType === "application/pdf")
     ? "file"
     : files.length
@@ -298,6 +313,7 @@ export async function handleAiChat(request: Request): Promise<Response> {
         timezone: t.timezone,
       })),
       currentTeamId: teamId,
+      playFinderEnabled,
     }),
     messages: modelMessages,
     tools,

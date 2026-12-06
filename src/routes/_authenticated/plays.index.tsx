@@ -34,6 +34,10 @@ import {
 } from "@/lib/data";
 import { matchesDiscovery, matchesQuery, sortPlays, type SortKey } from "@/lib/playbookFilters";
 import { DiscoveryBar } from "@/components/playbook/DiscoveryBar";
+import { AiPlayFinderButton } from "@/components/playbook/AiPlayFinderButton";
+import { useCurrentTeam } from "@/lib/teamContext";
+import { useCoachExperiencePreferences, useFeatureControls } from "@/lib/useExperience";
+import { rankEnhancedPlays } from "@/lib/enhancedDiscovery";
 import { indexToRow, normalizeIndex, type PlayIndex } from "@/lib/playIndex";
 import { PlayIndexSheet } from "@/components/PlayIndexSheet";
 import { publishPlay, setPlayAnonymous, unpublishPlay } from "@/lib/library";
@@ -115,6 +119,7 @@ function PlaybookPage() {
   const search = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const currentTeam = useCurrentTeam();
   const plays = useQuery({ queryKey: ["plays"], queryFn: fetchPlays });
   const teams = useQuery({ queryKey: ["teams"], queryFn: fetchTeams });
   const assignments = useQuery({
@@ -128,6 +133,11 @@ function PlaybookPage() {
   const tab = search.tab ?? "mine";
   const libraryContent = search.content ?? "plays";
   const folderFilter = search.folder ?? "ALL";
+  const discoveryControls = useFeatureControls(teamFilter === "ALL" ? currentTeam.teamId : teamFilter);
+  const experience = useCoachExperiencePreferences();
+  const enhancedDiscovery =
+    discoveryControls.isEnabled("enhanced_discovery") &&
+    !experience.preferences.hiddenFeatureKeys.includes("enhanced_discovery");
   const me = useMe();
   const folders = useQuery({
     queryKey: ["playbook-folders", teamFilter],
@@ -218,14 +228,14 @@ function PlaybookPage() {
     enabled: tab === "mine",
   });
   const discoveredPlays = useMemo(
-    () =>
-      sortPlays(
-        visiblePlays.filter(
-          (p) => matchesDiscovery(p, filterKeys) && matchesQuery(p, query, folderNames.data?.get(p.id) ?? []),
-        ),
-        sort,
-      ),
-    [visiblePlays, search.category, search.categories, indexKeys, query, folderNames.data, sort],
+    () => {
+      const filtered = visiblePlays.filter(
+        (p) => matchesDiscovery(p, filterKeys) && matchesQuery(p, query, folderNames.data?.get(p.id) ?? []),
+      );
+      if (enhancedDiscovery && query.trim()) return rankEnhancedPlays(filtered, query);
+      return sortPlays(filtered, sort);
+    },
+    [visiblePlays, search.category, search.categories, indexKeys, query, folderNames.data, sort, enhancedDiscovery],
   );
 
   const setTeam = (team: string) => navigate({
@@ -414,7 +424,8 @@ function PlaybookPage() {
 
         <DiscoveryBar query={query} onQuery={setQuery} sort={sort} onSort={setSort}
           selected={filterKeys} onToggle={toggleFilter} onClear={clearFilters}
-          counts={counts} total={visiblePlays.length} results={discoveredPlays.length} />
+          counts={counts} total={visiblePlays.length} results={discoveredPlays.length}
+          aiFinder={<AiPlayFinderButton query={query} teamId={teamFilter === "ALL" ? currentTeam.teamId : teamFilter} />} />
 
         <div className="flex justify-center">
           {selected ? (

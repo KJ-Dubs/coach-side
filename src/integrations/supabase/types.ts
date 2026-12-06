@@ -770,6 +770,34 @@ export type Database = {
           },
         ]
       }
+      coach_experience_preferences: {
+        Row: {
+          created_at: string
+          hidden_feature_keys: string[]
+          hidden_nav_keys: string[]
+          interface_mode: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          hidden_feature_keys?: string[]
+          hidden_nav_keys?: string[]
+          interface_mode?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          hidden_feature_keys?: string[]
+          hidden_nav_keys?: string[]
+          interface_mode?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       coach_follows: {
         Row: {
           created_at: string
@@ -919,6 +947,34 @@ export type Database = {
           status?: string
           step?: number
           team_id?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      coach_play_alignments: {
+        Row: {
+          created_at: string
+          id: string
+          name: string
+          tokens: NonNullable<Json>
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          name: string
+          tokens: NonNullable<Json>
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          name?: string
+          tokens?: NonNullable<Json>
           updated_at?: string
           user_id?: string
         }
@@ -1494,6 +1550,108 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      feature_control_audit: {
+        Row: {
+          action: string
+          actor_user_id: string | null
+          created_at: string
+          details: NonNullable<Json>
+          feature_key: string
+          id: string
+          status: string | null
+          target_team_id: string | null
+          target_user_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          actor_user_id?: string | null
+          created_at?: string
+          details?: NonNullable<Json>
+          feature_key: string
+          id?: string
+          status?: string | null
+          target_team_id?: string | null
+          target_user_id?: string | null
+        }
+        Update: {
+          action?: string
+          actor_user_id?: string | null
+          created_at?: string
+          details?: NonNullable<Json>
+          feature_key?: string
+          id?: string
+          status?: string | null
+          target_team_id?: string | null
+          target_user_id?: string | null
+        }
+        Relationships: []
+      }
+      feature_control_grants: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          feature_key: string
+          id: string
+          team_id: string | null
+          user_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          feature_key: string
+          id?: string
+          team_id?: string | null
+          user_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          feature_key?: string
+          id?: string
+          team_id?: string | null
+          user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "feature_control_grants_feature_key_fkey"
+            columns: ["feature_key"]
+            isOneToOne: false
+            referencedRelation: "feature_controls"
+            referencedColumns: ["key"]
+          },
+          {
+            foreignKeyName: "feature_control_grants_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      feature_controls: {
+        Row: {
+          key: string
+          status: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          key: string
+          status?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          key?: string
+          status?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
       }
       featured_play: {
         Row: {
@@ -3968,6 +4126,10 @@ export type Database = {
         Args: { _player_id?: string; _token: string }
         Returns: Json
       }
+      add_feature_control_grant: {
+        Args: { _feature_key: string; _team_id?: string; _user_id?: string }
+        Returns: string
+      }
       ai_assistant_enabled: {
         Args: Record<PropertyKey, never>
         Returns: boolean
@@ -4030,6 +4192,10 @@ export type Database = {
       ensure_team_conversation: {
         Args: { _team: string; _type: string }
         Returns: string
+      }
+      feature_control_enabled: {
+        Args: { _feature_key: string; _team_id?: string }
+        Returns: boolean
       }
       finalize_film_job: {
         Args: { _job: string; _mode?: string }
@@ -4129,6 +4295,15 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
+      my_feature_controls: {
+        Args: { _team_id?: string }
+        Returns: {
+          ai_master_enabled: boolean
+          feature_key: string
+          rollout_enabled: boolean
+          status: string
+        }[]
+      }
       my_followed_creators: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -4179,12 +4354,20 @@ export type Database = {
         Returns: undefined
       }
       reactivate_team_season: { Args: { _team: string }; Returns: undefined }
+      remove_feature_control_grant: {
+        Args: { _grant_id: string }
+        Returns: undefined
+      }
       save_event_attendance: {
         Args: { _event: string; _rows: Json }
         Returns: Json
       }
       schedule_play_of_the_day: {
         Args: { _day: string; _play: string }
+        Returns: undefined
+      }
+      set_feature_control: {
+        Args: { _feature_key: string; _status: string }
         Returns: undefined
       }
       set_follow_creator: {

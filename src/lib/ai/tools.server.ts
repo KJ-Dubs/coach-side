@@ -11,8 +11,15 @@ import { parseEventDateTime, safeTimeZone, toLocalLabel } from "@/lib/coachside/
 import { stageAction, existingEventsFor } from "./actions.server";
 import { buildEventPreview, buildRosterPreview, previewCounts } from "./preview";
 import { AI_LIMITS } from "./limits";
+import { findPlaysForCoach } from "@/lib/playFinder.server";
 
-type Ctx = { db: Db; userId: string; conversationId: string };
+type Ctx = {
+  db: Db;
+  userId: string;
+  conversationId: string;
+  selectedTeamId: string | null;
+  playFinderEnabled: boolean;
+};
 
 async function guard<T>(
   fn: () => Promise<T>,
@@ -60,7 +67,7 @@ const extractedPlayer = z.object({
   confidence: z.number().min(0).max(1),
 });
 
-export function buildAssistantTools({ db, userId, conversationId }: Ctx) {
+export function buildAssistantTools({ db, userId, conversationId, selectedTeamId, playFinderEnabled }: Ctx) {
   return {
     list_teams: tool({
       description:
@@ -86,6 +93,36 @@ export function buildAssistantTools({ db, userId, conversationId }: Ctx) {
           return { ...data, events: data.events.slice(0, 60), truncated: data.events.length > 60 };
         }),
     }),
+    ...(playFinderEnabled ? {
+      find_plays: tool({
+        description: "Find real authorized plays for the assistant's selected team, the coach's own eligible plays, and the public CoachSide Library. Extract must-have category/concepts/defenses/outcomes/actions/time_pressure from the coach's wording; use optional_query only for preferences. Results are deterministically filtered and ranked with playable links. Read-only; never invent plays or links.",
+        inputSchema: z.object({
+          query: z.string().min(1).max(500).describe("The coach's original play-finding request."),
+          category: z.string().max(40).nullable().optional().describe("Must-have Play Type such as Offense, BLOB, SLOB, Press Break."),
+          concepts: z.array(z.string().max(60)).max(6).optional().describe("Must-have saved concepts such as 5 Out or Motion."),
+          defenses: z.array(z.string().max(60)).max(6).optional().describe("Must-have defenses such as 2-3 zone or Man to man."),
+          outcomes: z.array(z.string().max(60)).max(6).optional().describe("Must-have outcomes such as 3-point look or Rim finish."),
+          actions: z.array(z.string().max(60)).max(6).optional().describe("Must-have primary actions such as Backdoor or Ball screen."),
+          time_pressure: z.string().max(40).nullable().optional().describe("Exact must-have time pressure, e.g. Under 10 seconds or Last shot."),
+          optional_query: z.string().max(200).nullable().optional().describe("Optional preferred keywords used only for ranking, not exclusion."),
+          limit: z.number().int().min(1).max(8).optional(),
+        }),
+        execute: (args) => guard(async () => {
+          if (!selectedTeamId) throw new CoachSideError("NO_ACCESS", "Select a coached team before using AI Play Finder.");
+          return await findPlaysForCoach(db, userId, selectedTeamId, {
+            query: args.query,
+            category: args.category,
+            concepts: args.concepts,
+            defenses: args.defenses,
+            outcomes: args.outcomes,
+            actions: args.actions,
+            timePressure: args.time_pressure,
+            optionalQuery: args.optional_query,
+            limit: args.limit,
+          });
+        }),
+      }),
+    } : {}),
     propose_schedule_events: tool({
       description: `Stage one or more new schedule events (from text or an uploaded schedule) for the coach to review and confirm. Saves nothing by itself. Max ${AI_LIMITS.maxExtractedEvents} events.`,
       inputSchema: z.object({

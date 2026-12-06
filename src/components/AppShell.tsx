@@ -33,13 +33,14 @@ import { BackNav } from "@/components/BackNav";
 import { BubbleButton } from "@/components/Bubbles";
 import { TeamThemeProvider } from "@/components/TeamThemeProvider";
 import { useCurrentTeam } from "@/lib/teamContext";
+import { useCoachExperiencePreferences } from "@/lib/useExperience";
 
 const QUICK = [
-  { to: "/plays", label: "Playbook", icon: BookOpen },
-  { to: "/lockerroom", label: "Locker Room", icon: MessagesSquare },
-  { to: "/games/new", label: "Live Game", icon: Swords },
-  { to: "/stats", label: "Team Stats", icon: BarChart3 },
-  { to: "/tools", label: "Tools", icon: Wrench },
+  { key: "plays", to: "/plays", label: "Playbook", icon: BookOpen },
+  { key: "lockerroom", to: "/lockerroom", label: "Locker Room", icon: MessagesSquare },
+  { key: "live-game", to: "/games/new", label: "Live Game", icon: Swords },
+  { key: "stats", to: "/stats", label: "Team Stats", icon: BarChart3 },
+  { key: "tools", to: "/tools", label: "Tools", icon: Wrench },
 ] as const;
 
 export function AppShell({
@@ -81,6 +82,12 @@ export function AppShell({
   // Owner-only "My KPI" entry. The database decides; the page re-checks too.
   const { isAdmin } = useIsAppAdmin();
   const isOwner = isAdmin && !role.isPlayerOnly;
+  const { preferences } = useCoachExperiencePreferences();
+  const quickItems = QUICK.filter((item) =>
+    item.key === "live-game" ||
+    (!preferences.hiddenNavKeys.includes(item.key) &&
+      (preferences.interfaceMode === "expanded" || (item.key !== "stats" && item.key !== "tools"))),
+  );
 
   const doSignOut = async () => {
     await signOut(qc);
@@ -163,8 +170,12 @@ export function AppShell({
               />
             </Link>
 
-            <nav className="order-3 col-span-2 grid grid-cols-5 gap-1 rounded-2xl border border-border/80 bg-background/70 p-1.5 lg:order-none lg:col-span-1" aria-label="Primary navigation">
-              {QUICK.map((item) => {
+            <nav
+              className="order-3 col-span-2 grid gap-1 rounded-2xl border border-border/80 bg-background/70 p-1.5 lg:order-none lg:col-span-1"
+              style={{ gridTemplateColumns: `repeat(${quickItems.length}, minmax(0, 1fr))` }}
+              aria-label="Primary navigation"
+            >
+              {quickItems.map((item) => {
                 const Icon = item.icon;
                 return (
                   <Link

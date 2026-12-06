@@ -46,6 +46,7 @@ import { AiActionCard } from "@/components/ai/AiActionCard";
 import { AiUpgradeContent } from "@/components/ai/AiUpgradeCard";
 import { AI_SETUP_MESSAGE } from "@/lib/aiAccess";
 import { AI_AVAILABILITY_KEY } from "@/lib/aiAssistant";
+import { chooseAssistantTeamId } from "@/lib/aiTeamSelection";
 import { supabase } from "@/integrations/supabase/client";
 import { useAccess } from "@/lib/access";
 import { useAuth } from "@/lib/auth";
@@ -58,6 +59,7 @@ const READ_TOOL_TITLES: Record<string, string> = {
   list_teams: "Checked your teams",
   get_roster: "Checked the roster",
   list_schedule: "Checked the schedule",
+  find_plays: "Found authorized plays",
 };
 
 async function loadConversation(conversationId: string): Promise<UIMessage[]> {
@@ -107,6 +109,7 @@ export default function AiAssistantPanel({
   available,
   entitledTeamIds,
   initialPrompt,
+  requestedTeamId,
   onPromptUsed,
 }: {
   open: boolean;
@@ -118,6 +121,7 @@ export default function AiAssistantPanel({
   /** Coach teams on CoachSide Complete (server-decided). */
   entitledTeamIds: string[];
   initialPrompt: string | null;
+  requestedTeamId?: string | null;
   onPromptUsed: () => void;
 }) {
   const { user } = useAuth();
@@ -129,17 +133,14 @@ export default function AiAssistantPanel({
   );
   const [teamId, setTeamId] = useState<string | null>(null);
   useEffect(() => {
-    if (teamId && coachTeams.some((t) => t.id === teamId)) return;
-    // Prefer the current team when it is on Complete, then any Complete team.
-    const ok = (id: string) => entitledTeamIds.includes(id);
-    const preferred =
-      coachTeams.find((t) => t.id === current.teamId && ok(t.id)) ??
-      coachTeams.find((t) => ok(t.id)) ??
-      coachTeams.find((t) => t.id === current.teamId) ??
-      coachTeams[0] ??
-      null;
-    setTeamId(preferred?.id ?? null);
-  }, [coachTeams, current.teamId, teamId, entitledTeamIds]);
+    if (teamId && coachTeams.some((t) => t.id === teamId) && (!requestedTeamId || teamId === requestedTeamId)) return;
+    setTeamId(chooseAssistantTeamId({
+      coachTeamIds: coachTeams.map((team) => team.id),
+      currentTeamId: current.teamId,
+      requestedTeamId,
+      entitledTeamIds,
+    }));
+  }, [coachTeams, current.teamId, teamId, entitledTeamIds, requestedTeamId]);
   const team = coachTeams.find((t) => t.id === teamId) ?? null;
   const locked = ready && (!teamId || !entitledTeamIds.includes(teamId));
 
