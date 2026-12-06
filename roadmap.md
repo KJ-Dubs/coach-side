@@ -321,3 +321,9 @@
 - [x] Past Seasons grouping in team pickers; active season is the default; 262 tests + typecheck pass
 - [ ] Signed-in click-through of End Season and the bell — blocked: preview account sign-in not available
 - [ ] Hourly job runs only after publish
+
+## Shareable playbook folders
+- [x] Coach-only explicit external links, confirmation, revoke/rotate and visibility-change revocation
+- [x] Token-scoped public folder thumbnails and read-only OPTIONS playback
+- [x] 41 focused tests pass (11 real database security checks); signed-in create/copy/disable and anonymous mobile/desktop playback/back/revocation verified; temporary data removed, no production publish
+- [ ] Native device share-sheet handoff not exercised; requires a supported phone/browser (Copy link verified)

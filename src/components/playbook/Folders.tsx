@@ -3,6 +3,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { BubbleButton, Field, InfoPanel, Label, Panel, Pill, SelectInput, TextInput } from "@/components/Bubbles";
 import { PlayThumb } from "@/components/community/PlayThumb";
+import { FolderShareSheet } from "./FolderShareSheet";
 import {
   createPlaybookFolder,
   deletePlaybookFolder,
@@ -68,6 +69,7 @@ export function FolderCard({
 }: { folder: TeamPlaybookFolder; count: number; active: boolean; canManage: boolean; onOpen: () => void }) {
   const invalidate = useFolderInvalidate(folder.team_id);
   const [menu, setMenu] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(folder.name);
   const update = useMutation({
@@ -96,8 +98,12 @@ export function FolderCard({
       <BubbleButton tone={active ? "flame" : "grape"} onClick={onOpen}>{active ? "Folder open" : "Open Folder"}</BubbleButton>
       {menu ? (
         <div className="flex flex-wrap gap-2 rounded-2xl border border-border bg-surface-2/70 p-2">
+          <BubbleButton size="sm" tone="grape" onClick={() => { setSharing(true); setMenu(false); }}>Share Folder</BubbleButton>
           <BubbleButton size="sm" tone="neutral" onClick={() => setRenaming(true)}>Rename</BubbleButton>
-          <BubbleButton size="sm" tone="neutral" disabled={update.isPending} onClick={() => update.mutate({ visibility: folder.visibility === "coaches_only" ? "team" : "coaches_only" })}>
+          <BubbleButton size="sm" tone="neutral" disabled={update.isPending} onClick={() => {
+            if (folder.visibility !== "coaches_only" && !window.confirm("Make this folder coaches-only? Any external folder link will be disabled.")) return;
+            update.mutate({ visibility: folder.visibility === "coaches_only" ? "team" : "coaches_only" });
+          }}>
             {folder.visibility === "coaches_only" ? "Share with Team" : "Make Coaches Only"}
           </BubbleButton>
           <BubbleButton size="sm" tone="ghost" disabled={remove.isPending} onClick={() => { if (window.confirm(`Delete folder “${folder.name}”? Plays are not deleted and stay in the team Playbook.`)) remove.mutate(); }}>Delete</BubbleButton>
@@ -110,6 +116,7 @@ export function FolderCard({
           <BubbleButton size="sm" tone="ghost" onClick={() => setRenaming(false)}>Cancel</BubbleButton>
         </div>
       ) : null}
+      {canManage ? <FolderShareSheet folder={folder} open={sharing} onOpenChange={setSharing} /> : null}
     </Panel>
   );
 }

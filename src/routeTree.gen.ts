@@ -30,6 +30,7 @@ import { Route as AuthenticatedToolsRouteImport } from './routes/_authenticated/
 import { Route as AuthenticatedWelcomeRouteImport } from './routes/_authenticated/welcome'
 import { Route as CoachUsernameRouteImport } from './routes/coach.$username'
 import { Route as DrillsDrillIdRouteImport } from './routes/drills.$drillId'
+import { Route as FolderShareTokenRouteImport } from './routes/folder-share.$token'
 import { Route as GameReportTokenRouteImport } from './routes/game-report.$token'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as JoinTokenRouteImport } from './routes/join.$token'
@@ -175,6 +176,11 @@ const CoachUsernameRoute = CoachUsernameRouteImport.update({
 const DrillsDrillIdRoute = DrillsDrillIdRouteImport.update({
   id: '/drills/$drillId',
   path: '/drills/$drillId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FolderShareTokenRoute = FolderShareTokenRouteImport.update({
+  id: '/folder-share/$token',
+  path: '/folder-share/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GameReportTokenRoute = GameReportTokenRouteImport.update({
@@ -417,6 +423,7 @@ export interface FileRoutesByFullPath {
   '/welcome': typeof AuthenticatedWelcomeRoute
   '/coach/$username': typeof CoachUsernameRoute
   '/drills/$drillId': typeof DrillsDrillIdRoute
+  '/folder-share/$token': typeof FolderShareTokenRoute
   '/game-report/$token': typeof GameReportTokenRoute
   '/invite/$token': typeof InviteTokenRoute
   '/join/$token': typeof JoinTokenRoute
@@ -480,6 +487,7 @@ export interface FileRoutesByTo {
   '/welcome': typeof AuthenticatedWelcomeRoute
   '/coach/$username': typeof CoachUsernameRoute
   '/drills/$drillId': typeof DrillsDrillIdRoute
+  '/folder-share/$token': typeof FolderShareTokenRoute
   '/game-report/$token': typeof GameReportTokenRoute
   '/invite/$token': typeof InviteTokenRoute
   '/join/$token': typeof JoinTokenRoute
@@ -545,6 +553,7 @@ export interface FileRoutesById {
   '/_authenticated/welcome': typeof AuthenticatedWelcomeRoute
   '/coach/$username': typeof CoachUsernameRoute
   '/drills/$drillId': typeof DrillsDrillIdRoute
+  '/folder-share/$token': typeof FolderShareTokenRoute
   '/game-report/$token': typeof GameReportTokenRoute
   '/invite/$token': typeof InviteTokenRoute
   '/join/$token': typeof JoinTokenRoute
@@ -610,6 +619,7 @@ export interface FileRouteTypes {
     | '/welcome'
     | '/coach/$username'
     | '/drills/$drillId'
+    | '/folder-share/$token'
     | '/game-report/$token'
     | '/invite/$token'
     | '/join/$token'
@@ -673,6 +683,7 @@ export interface FileRouteTypes {
     | '/welcome'
     | '/coach/$username'
     | '/drills/$drillId'
+    | '/folder-share/$token'
     | '/game-report/$token'
     | '/invite/$token'
     | '/join/$token'
@@ -737,6 +748,7 @@ export interface FileRouteTypes {
     | '/_authenticated/welcome'
     | '/coach/$username'
     | '/drills/$drillId'
+    | '/folder-share/$token'
     | '/game-report/$token'
     | '/invite/$token'
     | '/join/$token'
@@ -787,6 +799,7 @@ export interface RootRouteChildren {
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   CoachUsernameRoute: typeof CoachUsernameRoute
   DrillsDrillIdRoute: typeof DrillsDrillIdRoute
+  FolderShareTokenRoute: typeof FolderShareTokenRoute
   GameReportTokenRoute: typeof GameReportTokenRoute
   InviteTokenRoute: typeof InviteTokenRoute
   JoinTokenRoute: typeof JoinTokenRoute
@@ -955,6 +968,13 @@ declare module '@tanstack/react-router' {
       path: '/drills/$drillId'
       fullPath: '/drills/$drillId'
       preLoaderRoute: typeof DrillsDrillIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/folder-share/$token': {
+      id: '/folder-share/$token'
+      path: '/folder-share/$token'
+      fullPath: '/folder-share/$token'
+      preLoaderRoute: typeof FolderShareTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/game-report/$token': {
@@ -1337,6 +1357,7 @@ const rootRouteChildren: RootRouteChildren = {
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   CoachUsernameRoute: CoachUsernameRoute,
   DrillsDrillIdRoute: DrillsDrillIdRoute,
+  FolderShareTokenRoute: FolderShareTokenRoute,
   GameReportTokenRoute: GameReportTokenRoute,
   InviteTokenRoute: InviteTokenRoute,
   JoinTokenRoute: JoinTokenRoute,

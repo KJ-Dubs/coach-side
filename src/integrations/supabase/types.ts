@@ -3074,6 +3074,45 @@ export type Database = {
           },
         ]
       }
+      playbook_folder_share_links: {
+        Row: {
+          coaches_confirmed: boolean
+          created_at: string
+          created_by: string
+          enabled: boolean
+          folder_id: string
+          token: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          coaches_confirmed?: boolean
+          created_at?: string
+          created_by: string
+          enabled?: boolean
+          folder_id: string
+          token: string
+          updated_at?: string
+        }
+        Update: {
+          coaches_confirmed?: boolean
+          created_at?: string
+          created_by?: string
+          enabled?: boolean
+          folder_id?: string
+          token?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "playbook_folder_share_links_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: true
+            referencedRelation: "team_playbook_folders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       players: {
         Row: {
           active: boolean
@@ -4201,6 +4240,10 @@ export type Database = {
         Args: { _job: string; _mode?: string }
         Returns: Json
       }
+      folder_public_frame: {
+        Args: { _actions: Json; _idx: number; _tokens: Json }
+        Returns: Json
+      }
       game_visible: { Args: { _game: string }; Returns: boolean }
       get_invite: {
         Args: { _token: string }
@@ -4266,6 +4309,10 @@ export type Database = {
           tags: string[]
           time_pressure: string
         }[]
+      }
+      manage_playbook_folder_share: {
+        Args: { _action: string; _confirm_coaches?: boolean; _folder: string }
+        Returns: string
       }
       mcp_begin_call: { Args: { p_permission: string }; Returns: Json }
       mcp_log_action: {
@@ -4340,6 +4387,10 @@ export type Database = {
           play_id: string
           tokens: Json
         }[]
+      }
+      public_playbook_folder: {
+        Args: { _item?: string; _offset?: number; _token: string }
+        Returns: Json
       }
       queue_team_notification: {
         Args: {
