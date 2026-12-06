@@ -282,8 +282,8 @@ function ReviewPage() {
         <Pill tone="flame">FG {fmtSplit(opp.fg)}</Pill>
         <Pill tone="muted">3PT {fmtSplit(opp.three)}</Pill>
         <Pill tone="muted">FT {fmtSplit(opp.ft)}</Pill>
-        <Pill tone="flame">OREB {oppCell("oppRebounds", opp.oreb)}</Pill>
-        <Pill tone="muted">DREB {oppCell("rebounds", opp.dreb)}</Pill>
+        <Pill tone="flame">OREB {game.data ? formatStatReading(statReading(game.data, events, "OREB", { opponent: true })) : "—"}</Pill>
+        <Pill tone="muted">DREB {game.data ? formatStatReading(statReading(game.data, events, "DREB", { opponent: true })) : "—"}</Pill>
         <Pill tone="muted">TO {oppCell("oppTurnovers", opp.to)}</Pill>
       </Panel>
       <Panel className="mb-3 flex min-w-0 max-w-full flex-wrap items-center gap-2">
@@ -428,11 +428,11 @@ function ReviewPage() {
           />
           <div className="flex min-w-0 max-w-full flex-wrap gap-2">
             <Label>Counts · compare</Label>
-            {game.data ? (["PTS", "MADE", "MISS", "FT_MADE", "FT_MISS", "REBOUND", "OREB", "DREB", "UNKNOWN_REB", "ASSIST", "STEAL", "TURNOVER", "BLOCK", "FOUL", "OUT_OF_BOUNDS"] as StatMetric[])
+            {game.data ? (["PTS", "3PM", "3PA", "MADE", "MISS", "FT_MADE", "FT_MISS", "REBOUND", "OREB", "DREB", "ASSIST", "STEAL", "TURNOVER", "BLOCK", "FOUL", "OUT_OF_BOUNDS"] as StatMetric[])
               .filter(t => !opponentScope || !["ASSIST", "STEAL", "BLOCK", "OUT_OF_BOUNDS"].includes(t))
-              .filter(t => !["UNKNOWN_REB", "OUT_OF_BOUNDS"].includes(t) || (game.data && statReading(game.data, events, t, statScope).count > 0))
+              .filter(t => t !== "OUT_OF_BOUNDS" || (game.data && statReading(game.data, events, t, statScope).count > 0))
               .map(t => <BubbleButton key={t} size="sm" onClick={() => setTrendMetric(t)} aria-label={`${STAT_METRICS[t]} comparison`}>
-                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: statColor(`${opponentScope ? "OPP_" : ""}${["OREB", "DREB", "UNKNOWN_REB"].includes(t) ? "REBOUND" : t === "PTS" ? "MADE" : t}`) }} />
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: statColor(`${opponentScope ? "OPP_" : ""}${["OREB", "DREB"].includes(t) ? "REBOUND" : ["PTS", "3PM", "3PA"].includes(t) ? "MADE" : t}`) }} />
                 {STAT_METRICS[t]} {eventsQ.isPending ? "…" : game.data ? formatStatReading(statReading(game.data, events, t, statScope)) : "—"}
                 <ChartNoAxesCombined className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               </BubbleButton>) : null}
@@ -440,6 +440,7 @@ function ReviewPage() {
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {game.data ? (["3PT", "2PT", "FG", "FT"] as StatMetric[]).map(t => <BubbleButton key={t} tone={t === "3PT" ? "grape" : "neutral"} className="min-w-0 flex-col rounded-xl py-3" onClick={() => setTrendMetric(t)} aria-label={`${STAT_METRICS[t]} comparison`}>
               <span className="text-xs">{STAT_METRICS[t]}</span><span className="text-sm font-black">{eventsQ.isPending ? "…" : game.data ? formatStatReading(statReading(game.data, events, t, statScope)) : "—"}</span>
+              <span className="flex items-center gap-1 text-xs"><ChartNoAxesCombined className="h-3.5 w-3.5" />Compare</span>
             </BubbleButton>) : null}
           </div>
           <Label>Spatial zone breakdown · location only{coverage.shotLocations.status !== "full" ? ` · ${COVERAGE_LABEL[coverage.shotLocations.status]}` : ""}</Label>

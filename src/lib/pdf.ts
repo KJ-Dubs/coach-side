@@ -2,7 +2,7 @@ import { jsPDF } from "jspdf";
 import { statColor } from "./statColors";
 import { ZONE_LABEL, type Zone } from "./court";
 import type { GameEvent, Player } from "./types";
-import { eventPoints, isThreeAttempt } from "./stats";
+import { eventPoints, isThreeAttempt, isOppEvent, reboundCounts } from "./stats";
 
 type BoxRow = {
   jersey: string;
@@ -22,7 +22,7 @@ type BoxRow = {
 };
 
 export function boxRow(p: Player, events: GameEvent[]): BoxRow {
-  const own = events.filter((e) => e.player_id === p.id);
+  const own = [...new Map(events.map(e => [e.id, e])).values()].filter((e) => e.player_id === p.id && !isOppEvent(e));
   return {
     jersey: p.jersey,
     name: p.name,
@@ -32,7 +32,7 @@ export function boxRow(p: Player, events: GameEvent[]): BoxRow {
     threes: own.filter((e) => e.event_type === "MADE" && isThreeAttempt(e)).length,
     ftm: own.filter((e) => e.event_type === "FT_MADE").length,
     fta: own.filter((e) => e.event_type === "FT_MADE" || e.event_type === "FT_MISS").length,
-    reb: own.filter((e) => e.event_type === "REBOUND").length,
+    reb: reboundCounts(own).total,
     ast: own.filter((e) => e.event_type === "ASSIST").length,
     stl: own.filter((e) => e.event_type === "STEAL").length,
     to: own.filter((e) => e.event_type === "TURNOVER").length,

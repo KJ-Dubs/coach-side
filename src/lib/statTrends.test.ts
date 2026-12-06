@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildStatTrend, priorTrendRows, scopedEvents, shotLocationNotes, statReading, trendSummary } from "./statTrends";
 import { FULL_TRACKING, SCORE_ONLY_TRACKING } from "./gameConfig";
+import { aggregatePlayers, aggregateTeam, opponentLine, reboundCounts } from "./stats";
+import { boxRow } from "./pdf";
 import type { Game, GameEvent } from "./types";
 
 const game = (id = "g", patch: Partial<Game> = {}): Game => ({ id, team_id: "t", opponent: "East High", game_date: "2026-12-01", periods: 4, period_minutes: 8, status: "final", team_score: 0, opp_score: 0, quarter: 4, clock_seconds: 0, starting_five: ["p"], ...patch });
@@ -60,14 +62,13 @@ describe("report scope and shooting", () => {
     const rows = buildStatTrend([game(), game("b", { starting_five: [] }), game("c", { stat_tracking_config: SCORE_ONLY_TRACKING })], [], [], "t", "REBOUND", { playerId: "p" });
     expect(trendSummary(rows)).toMatchObject({ total: 0, average: 0, games: 1, excluded: 2 });
   });
-  it("keeps unknown rebounds out of OREB/DREB", () => {
+  it("explicit DEF and regular legacy own-team rebounds are defensive without partial coverage", () => {
     const ev = [event({ event_type: "REBOUND", result: "OFF" }), event({ event_type: "REBOUND", result: "DEF" }), event({ event_type: "REBOUND", result: null })];
     expect(statReading(game(), ev, "REBOUND").count).toBe(3);
     expect(statReading(game(), ev, "OREB").count).toBe(1);
-    expect(statReading(game(), ev, "DREB").count).toBe(1);
-    expect(statReading(game(), ev, "UNKNOWN_REB").count).toBe(1);
-    expect(statReading(game(), ev, "OREB").status).toBe("partial");
-    expect(statReading(game(), ev, "DREB").status).toBe("partial");
+    expect(statReading(game(), ev, "DREB").count).toBe(2);
+    expect(statReading(game(), ev, "OREB").status).toBe("full");
+    expect(statReading(game(), ev, "DREB").status).toBe("full");
   });
   it("never turns legacy opponent score-only buttons into complete attempt data", () => {
     const ev = [event({ event_type: "OPP_SCORE" })];
@@ -100,5 +101,49 @@ describe("report scope and shooting", () => {
   it("conservatively marks quarter data partial after a midgame toggle", () => {
     const g = game("g", { tracking_history: [{ category: "rebounds", enabled: true, period: 2, event_count: 5 }] });
     expect(statReading(g, [event({ event_type: "REBOUND", quarter: 2 })], "REBOUND", { quarter: 2 })).toMatchObject({ count: 1, status: "partial" });
+  });
+  it("screenshot 18 REB = 14 offensive + 4 regular defensive, never 32", () => {
+    const ev = Array.from({ length: 18 }, (_, i) => event({ event_type: "REBOUND", result: i < 14 ? "OFF" : null, related_event_id: "miss" }));
+    expect(reboundCounts(ev)).toEqual({ total: 18, offensive: 14, defensive: 4, unclassified: 0 });
+    expect(statReading(game(), ev, "REBOUND")).toMatchObject({ count: 18, status: "full" });
+    expect(statReading(game(), ev, "OREB")).toMatchObject({ count: 14, status: "full" });
+    expect(statReading(game(), ev, "DREB")).toMatchObject({ count: 4, status: "full" });
+    expect(aggregateTeam([game()], ev).reb).toBe(18);
+    expect(aggregatePlayers([game()], ev, []).get("p")?.reb).toBe(18);
+    expect(boxRow({ id: "p", team_id: "t", jersey: "1", name: "QA", position: null, active: true }, ev).reb).toBe(18);
+    const first = ev[0];
+    expect(reboundCounts(first ? [...ev, first] : ev).total).toBe(18);
+  });
+  it("regular rebound classification respects player and quarter scope and keeps actual coverage", () => {
+    const ev = [event({ event_type: "REBOUND", result: null }), event({ event_type: "REBOUND", result: "REGULAR" }), event({ event_type: "REBOUND", result: "OFF", quarter: 2 }), event({ event_type: "REBOUND", result: null, player_id: "q" })];
+    expect(statReading(game(), ev, "DREB", { playerId: "p", quarter: 1 }).count).toBe(2);
+    expect(statReading(game(), ev, "OREB", { playerId: "p", quarter: 2 }).count).toBe(1);
+    const g = game("g", { tracking_coverage_override: { rebounds: { status: "partial" } } });
+    expect(statReading(g, ev, "DREB").status).toBe("partial");
+    expect(statReading(game("g", { stat_tracking_config: SCORE_ONLY_TRACKING }), [], "DREB")).toMatchObject({ status: "none", value: null });
+    expect(statReading(game(), [], "DREB")).toMatchObject({ status: "full", value: 0 });
+  });
+  it("does not apply own-team fallback to opponent unknown or offensive-only rebounds", () => {
+    const off = event({ event_type: "OPP_REBOUND", result: "OFF" });
+    const regular = event({ event_type: "OPP_REBOUND", result: null });
+    expect(opponentLine([off, regular]).dreb).toBe(0);
+    expect(statReading(game(), [off], "DREB", { opponent: true })).toMatchObject({ count: 0, value: null, status: "none" });
+    expect(statReading(game(), [off], "REBOUND", { opponent: true })).toMatchObject({ count: 1, status: "partial" });
+    const def = event({ event_type: "OPP_REBOUND", result: "DEF" });
+    expect(statReading(game(), [off, def], "DREB", { opponent: true })).toMatchObject({ count: 1, status: "full" });
+    expect(statReading(game(), [off, regular, def], "DREB", { opponent: true }).status).toBe("partial");
+  });
+  it("3PM/3PA are actual shot-value volume counts distinct from weighted 3PT percentage", () => {
+    const ev = [...shots(7, 22), event({ context: { shot_value: 2 }, zone: "corner3" }), event({ event_type: "FT_MADE" }), event({ event_type: "OPP_MADE" }), event({ quarter: 2, player_id: "q" })];
+    const scope = { playerId: "p", quarter: 1 };
+    expect(statReading(game(), ev, "3PM", scope)).toMatchObject({ count: 7, value: 7, split: null });
+    expect(statReading(game(), ev, "3PA", scope)).toMatchObject({ count: 22, value: 22, split: null });
+    expect(statReading(game(), ev, "3PT", scope).value?.toFixed(1)).toBe("31.8");
+    const seasonEv = [...shots(7, 22), ...shots(1, 1, "b")];
+    expect(trendSummary(buildStatTrend([game(), game("b")], seasonEv, [], "t", "3PM"))).toMatchObject({ total: 8, average: 4, split: null });
+    expect(trendSummary(buildStatTrend([game(), game("b")], seasonEv, [], "t", "3PA"))).toMatchObject({ total: 23, average: 11.5, split: null });
+    expect(statReading(game(), [], "3PA").value).toBe(0);
+    expect(statReading(game(), [], "3PT").value).toBeNull();
+    expect(statReading(game("g", { stat_tracking_config: SCORE_ONLY_TRACKING }), [], "3PA").value).toBeNull();
   });
 });

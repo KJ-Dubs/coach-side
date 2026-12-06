@@ -1,19 +1,20 @@
 import type { Game, GameEvent, Substitution } from "./types";
-import { aggregatePlayers, aggregateTeam, eventPoints, groupByGame, isFieldGoal, isFreeThrow, isOppEvent, isThreeAttempt, pct, shotValueOf, type Split } from "./stats";
+import { aggregatePlayers, aggregateTeam, eventPoints, groupByGame, isFieldGoal, isFreeThrow, isOppEvent, isThreeAttempt, pct, reboundCounts, shotValueOf, type Split } from "./stats";
 import { computeCoverage, type CoverageStatus, type TrackingKey } from "./gameConfig";
 import { isThree } from "./court";
 
 export const STAT_METRICS = {
   PTS: "Points", FG: "FG", "2PT": "2PT", "3PT": "Overall 3PT", FT: "FT",
+  "3PM": "3PT made", "3PA": "3PT attempted",
   MADE: "FG made", MISS: "FG missed", FT_MADE: "FT made", FT_MISS: "FT missed",
-  REBOUND: "Rebounds", OREB: "OREB", DREB: "DREB", UNKNOWN_REB: "Rebounds · unknown",
+  REBOUND: "Rebounds", OREB: "OREB", DREB: "DREB",
   ASSIST: "Assists", STEAL: "Steals", TURNOVER: "Turnovers", BLOCK: "Blocks", FOUL: "Fouls", OUT_OF_BOUNDS: "Out of bounds",
 } as const;
 export type StatMetric = keyof typeof STAT_METRICS;
 export type StatScope = { playerId?: string; quarter?: number; opponent?: boolean };
 export type StatReading = { count: number; split: Split | null; value: number | null; status: CoverageStatus };
 const category: Partial<Record<StatMetric, TrackingKey>> = {
-  REBOUND: "rebounds", OREB: "rebounds", DREB: "rebounds", UNKNOWN_REB: "rebounds",
+  REBOUND: "rebounds", OREB: "rebounds", DREB: "rebounds",
   ASSIST: "assists", STEAL: "steals", TURNOVER: "turnovers", BLOCK: "blocks", FOUL: "fouls",
 };
 export function uniqueEvents(events: GameEvent[]) {
@@ -33,9 +34,9 @@ export function statReading(game: Game, all: GameEvent[], metric: StatMetric, sc
   const normalized = ev.map(e => scope.opponent ? { ...e, event_type: e.event_type.slice(4) } : e);
   const cov = computeCoverage(game, all.filter(e => e.game_id === game.id));
   let key: TrackingKey | undefined = category[metric];
-  if (isRatioMetric(metric) || ["MADE", "MISS", "FT_MADE", "FT_MISS"].includes(metric)) key = scope.opponent ? "opponent" : "players";
+  if (isRatioMetric(metric) || ["3PM", "3PA", "MADE", "MISS", "FT_MADE", "FT_MISS"].includes(metric)) key = scope.opponent ? "opponent" : "players";
   if (scope.opponent) {
-    if (["REBOUND", "OREB", "DREB", "UNKNOWN_REB"].includes(metric)) key = "oppRebounds";
+    if (["REBOUND", "OREB", "DREB"].includes(metric)) key = "oppRebounds";
     if (metric === "TURNOVER") key = "oppTurnovers";
     if (metric === "FOUL") key = "oppFouls";
   }
@@ -52,13 +53,21 @@ export function statReading(game: Game, all: GameEvent[], metric: StatMetric, sc
       ? aggregatePlayers([game], ev, []).get(scope.playerId)?.pts ?? 0
       : scope.quarter === undefined ? aggregateTeam([game], ev).pts : ev.reduce((n, e) => n + eventPoints(e), 0);
   } else if (split) count = split.made;
-  else if (["OREB", "DREB", "UNKNOWN_REB"].includes(metric)) count = normalized.filter(e => e.event_type === "REBOUND" &&
-    (metric === "OREB" ? e.result === "OFF" : metric === "DREB" ? e.result === "DEF" : e.result !== "OFF" && e.result !== "DEF")).length;
+  else if (metric === "3PM" || metric === "3PA") count = normalized.filter(e => isFieldGoal(e) && isThreeAttempt(e) && (metric === "3PA" || e.event_type === "MADE")).length;
+  else if (["REBOUND", "OREB", "DREB"].includes(metric)) {
+    const rebounds = reboundCounts(ev, !!scope.opponent);
+    count = metric === "REBOUND" ? rebounds.total : metric === "OREB" ? rebounds.offensive : rebounds.defensive;
+  }
   else count = normalized.filter(e => e.event_type === metric).length;
   // Recorded evidence remains visible but cannot turn untracked time into full coverage.
   if (status === "none" && (count || split?.att)) status = "partial";
-  if (["OREB", "DREB"].includes(metric) && normalized.some(e => e.event_type === "REBOUND" && e.result !== "OFF" && e.result !== "DEF") && status === "full") status = "partial";
-  if (scope.opponent && normalized.some(e => e.event_type === "SCORE") && (split || ["MADE", "MISS", "FT_MADE", "FT_MISS"].includes(metric))) status = "partial";
+  if (scope.opponent && ["REBOUND", "OREB", "DREB"].includes(metric)) {
+    const rebounds = reboundCounts(ev, true);
+    // Offensive-only evidence cannot establish a defensive zero or a complete total.
+    if (metric === "DREB" && rebounds.total > 0 && rebounds.defensive === 0) status = "none";
+    else if ((rebounds.unclassified > 0 || (metric === "REBOUND" && rebounds.offensive > 0 && rebounds.defensive === 0)) && status === "full") status = "partial";
+  }
+  if (scope.opponent && normalized.some(e => e.event_type === "SCORE") && (split || ["3PM", "3PA", "MADE", "MISS", "FT_MADE", "FT_MISS"].includes(metric))) status = "partial";
   if (game.status !== "final" && status === "full") status = "partial";
   return { count, split, value: status === "none" ? null : split ? pct(split) : count, status };
 }

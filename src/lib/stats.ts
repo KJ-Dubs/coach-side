@@ -125,6 +125,15 @@ export function isOppEvent(e: Pick<GameEvent, "event_type">) {
   return String(e.event_type).startsWith("OPP_");
 }
 
+/** Own-team regular/legacy rebounds are defensive; opponents require explicit subtypes. */
+export function reboundCounts(events: GameEvent[], opponent = false) {
+  const rebounds = [...new Map(events.map(e => [e.id, e])).values()]
+    .filter(e => e.event_type === (opponent ? "OPP_REBOUND" : "REBOUND"));
+  const offensive = rebounds.filter(e => e.result === "OFF").length;
+  const defensive = rebounds.filter(e => opponent ? e.result === "DEF" : e.result !== "OFF").length;
+  return { total: rebounds.length, offensive, defensive, unclassified: rebounds.length - offensive - defensive };
+}
+
 /** Strip the OPP_ prefix so both sides share one classification. */
 function baseType(e: Pick<GameEvent, "event_type">) {
   const t = String(e.event_type);
@@ -517,7 +526,7 @@ export function opponentLine(events: GameEvent[]): OppLine {
       }
     } else if (t === "REBOUND") {
       if (e.result === "OFF") l.oreb++;
-      else l.dreb++; // legacy rows were logged after our misses = defensive
+      else if (e.result === "DEF") l.dreb++;
     } else if (t === "TURNOVER") l.to++;
     else if (t === "FOUL") l.pf++;
   }

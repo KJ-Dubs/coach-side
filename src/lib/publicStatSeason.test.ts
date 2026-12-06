@@ -18,6 +18,8 @@ describe("share-safe season projection", () => {
     const out = publicSeasonProjection(source);
     expect(out[0]?.team["3PT"].split).toEqual({ made: 1, att: 1 });
     expect(out[1]?.team["3PT"].split).toEqual({ made: 1, att: 9 });
+    expect(out[1]?.team["3PM"]).toMatchObject({ count: 1, value: 1, split: null });
+    expect(out[1]?.team["3PA"]).toMatchObject({ count: 9, value: 9, split: null });
     const rows = out.map((r, i) => ({ game: game(String(i)), reading: r.team["3PT"], played: true, eligible: true }));
     expect(trendSummary(rows).average).toBe(20);
     expect(trendSummary(rows.filter((_, i) => !out[i]?.selected)).average).toBe(100);
@@ -34,5 +36,13 @@ describe("share-safe season projection", () => {
     expect(output[0]?.team["3PT"].split?.att).toBe(0);
     expect(output[0]?.team["2PT"].split?.made).toBe(1);
     expect(output[0]?.team.REBOUND).toMatchObject({ status: "none", value: null });
+  });
+  it("public team history follows 18/14/4 rebound convention without exposing a fourth subtype", () => {
+    const rebounds = Array.from({ length: 18 }, (_, i) => ({ ...shot(`r${i}`, "a", false), event_type: "REBOUND", result: i < 14 ? "OFF" : null }));
+    const output = publicSeasonProjection({ selected: "a", team: "t", games: [game("a")], events: rebounds });
+    expect(output[0]?.team.REBOUND).toMatchObject({ count: 18, status: "full" });
+    expect(output[0]?.team.OREB).toMatchObject({ count: 14, status: "full" });
+    expect(output[0]?.team.DREB).toMatchObject({ count: 4, status: "full" });
+    expect(Object.keys(output[0]?.team ?? {})).not.toContain("UNKNOWN_REB");
   });
 });

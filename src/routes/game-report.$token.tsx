@@ -161,6 +161,7 @@ function PublicReport() {
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {(["3PT", "2PT", "FG", "FT"] as StatMetric[]).map(t => <BubbleButton key={t} tone={t === "3PT" ? "grape" : "neutral"} className="min-w-0 flex-col rounded-xl py-3" onClick={() => setMetric(t)} aria-label={`${STAT_METRICS[t]} comparison`}>
           <span className="text-xs">{STAT_METRICS[t]} · {scopeLabel}</span><span className="text-sm font-black">{formatStatReading(statReading(game, events, t, scope))}</span>
+          <span className="flex items-center gap-1 text-xs"><ChartNoAxesCombined className="h-3.5 w-3.5" />Compare</span>
         </BubbleButton>)}
       </div>
       {metric ? <PublicStatComparison token={token} report={report} metric={metric} scope={scope} scopeLabel={scopeLabel} onClose={() => setMetric(null)} onResetPeriod={() => setQ("ALL")} /> : null}
@@ -236,9 +237,9 @@ function PublicReport() {
             <Label>Counts · compare</Label>
             {(Object.keys(STAT_METRICS) as StatMetric[]).filter(t => !["FG", "2PT", "3PT", "FT"].includes(t))
               .filter(t => !opponent || !["ASSIST", "STEAL", "BLOCK", "OUT_OF_BOUNDS"].includes(t))
-              .filter(t => !["UNKNOWN_REB", "OUT_OF_BOUNDS"].includes(t) || statReading(game, events, t, scope).count > 0)
+              .filter(t => t !== "OUT_OF_BOUNDS" || statReading(game, events, t, scope).count > 0)
               .map(t => <BubbleButton key={t} size="sm" aria-label={`${STAT_METRICS[t]} comparison`} onClick={() => setMetric(t)}>
-                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: statColor(`${opponent ? "OPP_" : ""}${["OREB", "DREB", "UNKNOWN_REB"].includes(t) ? "REBOUND" : t === "PTS" ? "MADE" : t}`) }} />
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: statColor(`${opponent ? "OPP_" : ""}${["OREB", "DREB"].includes(t) ? "REBOUND" : ["PTS", "3PM", "3PA"].includes(t) ? "MADE" : t}`) }} />
                 {STAT_METRICS[t]} {formatStatReading(statReading(game, events, t, scope))}<ChartNoAxesCombined className="h-3.5 w-3.5 shrink-0" />
               </BubbleButton>)}
           </div>

@@ -339,3 +339,9 @@
 - [x] Coach-only default-off per-link season consent; server-only token-scoped source with aggregate-only no-store public history; rotation resets consent
 - [x] 27 focused tests passed (5 actual database authorization checks); full suite 331 passed, 16 opt-in DB cases skipped; automatic build/typecheck green
 - [x] Signed-out 7/22 (31.8%), corrected 2PT, season consent on/off at same URL, weighted 8/23 season %, prior baseline, cumulative/last5, private-player-history denial, no private IDs/events in season response, mobile width and revoked denial verified; all six disposable QA teams removed; no publish
+
+## Shooting comparison affordance and rebound convention
+- [x] Visible shooting Compare affordance; separate 3PM/3PA volume trends in private/public reports using the existing lazy sheet/provider
+- [x] Only REB/OREB/DREB; exact 18/14/4 legacy own-team convention, opponent defensive evidence stays explicit; no historical events or live tracking changed
+- [x] 336 regression tests + 5 real database authorization tests passed; automatic typecheck/build green; phone/tablet taps and public graphs/volume cumulative/consent-off/revoked denial verified, no overflow or runtime errors
+- [x] Public report/folder/feature-controls work preserved, no schema changes or publish; physical-device testing not performed
