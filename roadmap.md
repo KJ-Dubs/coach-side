@@ -327,3 +327,9 @@
 - [x] Token-scoped public folder thumbnails and read-only OPTIONS playback
 - [x] 41 focused tests pass (11 real database security checks); signed-in create/copy/disable and anonymous mobile/desktop playback/back/revocation verified; temporary data removed, no production publish
 - [ ] Native device share-sheet handoff not exercised; requires a supported phone/browser (Copy link verified)
+
+## Stats / Game Report comparisons
+- [x] Canonical shooting totals, location-only zones, scope-aware count bubbles and visible plotted counts
+- [x] Lazy same-team season detail with weighted ratios, coverage/DNP gaps, prior baseline, full-game quarter disclosure and report links
+- [x] Report + team/single-player season tiles; 18 new tests; full suite 327 passed / 11 opt-in database checks skipped; automatic build/typecheck green
+- [x] Temporary test coach real game → saved report → season reads, mobile/desktop, filters, no-coordinate opponent event, PDF, cumulative/last5/report links, cached network-failure recovery verified; QA team removed; no publish

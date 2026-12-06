@@ -5,6 +5,7 @@ import { AppShell } from "@/components/AppShell";
 import { StatsTabs } from "@/components/StatsTabs";
 import { resolveRole, useAccess } from "@/lib/access";
 import { BubbleButton, EmptyState, Label, Panel, Pill, StatTile } from "@/components/Bubbles";
+import { StatTrendTile } from "@/components/game/StatTrendSheet";
 import { ShotChart } from "@/components/court/ShotChart";
 import { fetchAllPlayers, fetchSeasonBundle, fetchTeams } from "@/lib/data";
 import {
@@ -203,23 +204,23 @@ function TeamStatsPage() {
               </div>
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
                 <StatTile label="W – L" value={`${line.wins} – ${line.losses}`} tone="grape" />
-                <StatTile label="Total points" value={line.pts} tone="flame" />
-                <StatTile label="Points / game" value={fmtPer(line.pts, g)} tone="flame" />
+                <StatTrendTile metric="PTS" teamId={team.id} label="Total points" value={line.pts} tone="flame" />
+                <StatTrendTile metric="PTS" teamId={team.id} label="Points / game" value={fmtPer(line.pts, g)} tone="flame" />
                 <StatTile label="Opp points / game" value={fmtPer(line.oppPts, g)} />
-                <StatTile label="Rebounds / game" value={fmtRate(line.rates.reb)} hint={`${line.reb} total${line.rates.reb.incomplete ? ` · avg excludes ${line.rates.reb.incomplete} partial/untracked game(s)` : ""}`} />
-                <StatTile label="Assists / game" value={fmtRate(line.rates.ast)} hint={`${line.ast} total${line.rates.ast.incomplete ? ` · avg excludes ${line.rates.ast.incomplete} partial/untracked game(s)` : ""}`} />
-                <StatTile label="Steals / game" value={fmtRate(line.rates.stl)} hint={`${line.stl} total${line.rates.stl.incomplete ? ` · avg excludes ${line.rates.stl.incomplete} partial/untracked game(s)` : ""}`} />
-                <StatTile label="Turnovers / game" value={fmtRate(line.rates.to)} hint={`${line.to} total${line.rates.to.incomplete ? ` · avg excludes ${line.rates.to.incomplete} partial/untracked game(s)` : ""}`} />
-                <StatTile label="Blocks / game" value={fmtRate(line.rates.blk)} hint={`${line.blk} total${line.rates.blk.incomplete ? ` · avg excludes ${line.rates.blk.incomplete} partial/untracked game(s)` : ""}`} />
-                <StatTile label="Fouls / game" value={fmtRate(line.rates.pf)} hint={`${line.pf} total${line.rates.pf.incomplete ? ` · avg excludes ${line.rates.pf.incomplete} partial/untracked game(s)` : ""}`} />
+                <StatTrendTile metric="REBOUND" teamId={team.id} label="Rebounds / game" value={fmtRate(line.rates.reb)} hint={`${line.reb} total${line.rates.reb.incomplete ? ` · avg excludes ${line.rates.reb.incomplete} partial/untracked game(s)` : ""}`} />
+                <StatTrendTile metric="ASSIST" teamId={team.id} label="Assists / game" value={fmtRate(line.rates.ast)} hint={`${line.ast} total${line.rates.ast.incomplete ? ` · avg excludes ${line.rates.ast.incomplete} partial/untracked game(s)` : ""}`} />
+                <StatTrendTile metric="STEAL" teamId={team.id} label="Steals / game" value={fmtRate(line.rates.stl)} hint={`${line.stl} total${line.rates.stl.incomplete ? ` · avg excludes ${line.rates.stl.incomplete} partial/untracked game(s)` : ""}`} />
+                <StatTrendTile metric="TURNOVER" teamId={team.id} label="Turnovers / game" value={fmtRate(line.rates.to)} hint={`${line.to} total${line.rates.to.incomplete ? ` · avg excludes ${line.rates.to.incomplete} partial/untracked game(s)` : ""}`} />
+                <StatTrendTile metric="BLOCK" teamId={team.id} label="Blocks / game" value={fmtRate(line.rates.blk)} hint={`${line.blk} total${line.rates.blk.incomplete ? ` · avg excludes ${line.rates.blk.incomplete} partial/untracked game(s)` : ""}`} />
+                <StatTrendTile metric="FOUL" teamId={team.id} label="Fouls / game" value={fmtRate(line.rates.pf)} hint={`${line.pf} total${line.rates.pf.incomplete ? ` · avg excludes ${line.rates.pf.incomplete} partial/untracked game(s)` : ""}`} />
                 <StatTile label="Opp fouls / game" value={fmtPer(line.oppFouls, g)} hint={`${line.oppFouls} total`} />
                 <StatTile label="Margin / game" value={g ? ((line.pts - line.oppPts) / g).toFixed(1) : "—"} />
               </div>
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-                <StatTile label="FG%" value={fmtPct(line.fg)} hint={fmtSplit(line.fg)} tone="grape" />
-                <StatTile label="2PT%" value={fmtPct(line.two)} hint={fmtSplit(line.two)} />
-                <StatTile label="3PT%" value={fmtPct(line.three)} hint={fmtSplit(line.three)} />
-                <StatTile label="FT%" value={fmtPct(line.ft)} hint={fmtSplit(line.ft)} />
+                <StatTrendTile metric="FG" teamId={team.id} label="FG%" value={fmtPct(line.fg)} hint={fmtSplit(line.fg)} tone="grape" />
+                <StatTrendTile metric="2PT" teamId={team.id} label="2PT%" value={fmtPct(line.two)} hint={fmtSplit(line.two)} />
+                <StatTrendTile metric="3PT" teamId={team.id} label="3PT%" value={fmtPct(line.three)} hint={fmtSplit(line.three)} />
+                <StatTrendTile metric="FT" teamId={team.id} label="FT%" value={fmtPct(line.ft)} hint={fmtSplit(line.ft)} />
                 <StatTile label="Layup / Rim%" value={fmtPct(line.rim)} hint={fmtSplit(line.rim)} />
               </div>
             </Panel>

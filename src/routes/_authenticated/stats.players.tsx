@@ -5,6 +5,7 @@ import { AppShell } from "@/components/AppShell";
 import { StatsTabs } from "@/components/StatsTabs";
 import { resolveRole, useAccess } from "@/lib/access";
 import { BubbleButton, EmptyState, Label, Panel, Pill, StatTile } from "@/components/Bubbles";
+import { StatTrendTile } from "@/components/game/StatTrendSheet";
 import { ShotChart } from "@/components/court/ShotChart";
 import { fetchAllPlayers, fetchSeasonBundle, fetchTeams } from "@/lib/data";
 import {
@@ -341,20 +342,20 @@ function PlayerStatsPage() {
                 <StatTile label="Games" value={line.games} tone="grape" />
                 <StatTile label="Starts" value={line.starts} />
                 <StatTile label="Minutes" value={fmtMinutes(line.seconds)} hint={line.games ? `${fmtMinutes(Math.round(line.seconds / line.games))} / game` : undefined} />
-                <StatTile label="Total points" value={line.pts} tone="flame" />
-                <StatTile label="PPG" value={fmtPer(line.pts, line.games)} tone="flame" />
-                <StatTile label="Rebounds" value={line.reb} hint={`${fmtRate(line.rates.reb)} / game${line.rates.reb.incomplete ? ` · ${line.rates.reb.incomplete} game(s) partial/untracked excluded` : ""}`} />
-                <StatTile label="Assists" value={line.ast} hint={`${fmtRate(line.rates.ast)} / game${line.rates.ast.incomplete ? ` · ${line.rates.ast.incomplete} game(s) partial/untracked excluded` : ""}`} />
-                <StatTile label="Steals" value={line.stl} hint={`${fmtRate(line.rates.stl)} / game${line.rates.stl.incomplete ? ` · ${line.rates.stl.incomplete} game(s) partial/untracked excluded` : ""}`} />
-                <StatTile label="Blocks" value={line.blk} hint={`${fmtRate(line.rates.blk)} / game${line.rates.blk.incomplete ? ` · ${line.rates.blk.incomplete} game(s) partial/untracked excluded` : ""}`} />
-                <StatTile label="Turnovers" value={line.to} hint={`${fmtRate(line.rates.to)} / game${line.rates.to.incomplete ? ` · ${line.rates.to.incomplete} game(s) partial/untracked excluded` : ""}`} />
-                <StatTile label="Fouls" value={line.pf} hint={`${fmtRate(line.rates.pf)} / game${line.rates.pf.incomplete ? ` · ${line.rates.pf.incomplete} game(s) partial/untracked excluded` : ""}`} />
+                <StatTrendTile metric="PTS" teamId={player.team_id} scope={{ playerId: player.id }} scopeLabel={`#${player.jersey} ${player.name}`} label="Total points" value={line.pts} tone="flame" />
+                <StatTrendTile metric="PTS" teamId={player.team_id} scope={{ playerId: player.id }} scopeLabel={`#${player.jersey} ${player.name}`} label="PPG" value={fmtPer(line.pts, line.games)} tone="flame" />
+                <StatTrendTile metric="REBOUND" teamId={player.team_id} scope={{ playerId: player.id }} scopeLabel={`#${player.jersey} ${player.name}`} label="Rebounds" value={line.reb} hint={`${fmtRate(line.rates.reb)} / game${line.rates.reb.incomplete ? ` · ${line.rates.reb.incomplete} game(s) partial/untracked excluded` : ""}`} />
+                <StatTrendTile metric="ASSIST" teamId={player.team_id} scope={{ playerId: player.id }} scopeLabel={`#${player.jersey} ${player.name}`} label="Assists" value={line.ast} hint={`${fmtRate(line.rates.ast)} / game${line.rates.ast.incomplete ? ` · ${line.rates.ast.incomplete} game(s) partial/untracked excluded` : ""}`} />
+                <StatTrendTile metric="STEAL" teamId={player.team_id} scope={{ playerId: player.id }} scopeLabel={`#${player.jersey} ${player.name}`} label="Steals" value={line.stl} hint={`${fmtRate(line.rates.stl)} / game${line.rates.stl.incomplete ? ` · ${line.rates.stl.incomplete} game(s) partial/untracked excluded` : ""}`} />
+                <StatTrendTile metric="BLOCK" teamId={player.team_id} scope={{ playerId: player.id }} scopeLabel={`#${player.jersey} ${player.name}`} label="Blocks" value={line.blk} hint={`${fmtRate(line.rates.blk)} / game${line.rates.blk.incomplete ? ` · ${line.rates.blk.incomplete} game(s) partial/untracked excluded` : ""}`} />
+                <StatTrendTile metric="TURNOVER" teamId={player.team_id} scope={{ playerId: player.id }} scopeLabel={`#${player.jersey} ${player.name}`} label="Turnovers" value={line.to} hint={`${fmtRate(line.rates.to)} / game${line.rates.to.incomplete ? ` · ${line.rates.to.incomplete} game(s) partial/untracked excluded` : ""}`} />
+                <StatTrendTile metric="FOUL" teamId={player.team_id} scope={{ playerId: player.id }} scopeLabel={`#${player.jersey} ${player.name}`} label="Fouls" value={line.pf} hint={`${fmtRate(line.rates.pf)} / game${line.rates.pf.incomplete ? ` · ${line.rates.pf.incomplete} game(s) partial/untracked excluded` : ""}`} />
               </div>
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-                <StatTile label="FG%" value={fmtPct(line.fg)} hint={fmtSplit(line.fg)} tone="grape" />
-                <StatTile label="2PT%" value={fmtPct(line.two)} hint={fmtSplit(line.two)} />
-                <StatTile label="3PT%" value={fmtPct(line.three)} hint={fmtSplit(line.three)} />
-                <StatTile label="FT%" value={fmtPct(line.ft)} hint={fmtSplit(line.ft)} />
+                <StatTrendTile metric="FG" teamId={player.team_id} scope={{ playerId: player.id }} scopeLabel={`#${player.jersey} ${player.name}`} label="FG%" value={fmtPct(line.fg)} hint={fmtSplit(line.fg)} tone="grape" />
+                <StatTrendTile metric="2PT" teamId={player.team_id} scope={{ playerId: player.id }} scopeLabel={`#${player.jersey} ${player.name}`} label="2PT%" value={fmtPct(line.two)} hint={fmtSplit(line.two)} />
+                <StatTrendTile metric="3PT" teamId={player.team_id} scope={{ playerId: player.id }} scopeLabel={`#${player.jersey} ${player.name}`} label="3PT%" value={fmtPct(line.three)} hint={fmtSplit(line.three)} />
+                <StatTrendTile metric="FT" teamId={player.team_id} scope={{ playerId: player.id }} scopeLabel={`#${player.jersey} ${player.name}`} label="FT%" value={fmtPct(line.ft)} hint={fmtSplit(line.ft)} />
                 <StatTile label="Layup / Rim%" value={fmtPct(line.rim)} hint={fmtSplit(line.rim)} />
               </div>
             </Panel>

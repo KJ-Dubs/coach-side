@@ -7,10 +7,10 @@ import { BubbleButton, Label, Panel, Pill, StatTile } from "@/components/Bubbles
 import { trackActivity, trackActivityOnce, notifyProgressChanged } from "@/lib/activity";
 import { Court, toLocal, type CourtZoom } from "@/components/court/Court";
 import { fetchEvents, fetchGame, fetchPlayers, fetchSubs } from "@/lib/data";
-import { cacheGet, pendingOps } from "@/lib/offline";
+import { cacheGet, cacheSet, pendingOps } from "@/lib/offline";
 import { fmtSplit, gameResult, opponentLine, scoreFromEvents } from "@/lib/stats";
 import { formatClock, ZONE_LABEL, type Zone } from "@/lib/court";
-import { statColor, STAT_LABELS } from "@/lib/statColors";
+import { statColor } from "@/lib/statColors";
 import { buildGamePdf, boxRow } from "@/lib/pdf";
 import { supabase } from "@/integrations/supabase/client";
 import type { GameEvent } from "@/lib/types";
@@ -18,6 +18,9 @@ import { PostGameEditor } from "@/components/game/PostGameEditor";
 import { TrackingCoverageCard } from "@/components/game/TrackingCoverage";
 import { COVERAGE_LABEL, STAT_CATEGORY_FOR, TRACKING_LABELS, computeCoverage } from "@/lib/gameConfig";
 import { ShareGameButton } from "@/components/game/ShareGameButton";
+import { StatTrendSheet, formatStatReading } from "@/components/game/StatTrendSheet";
+import { STAT_METRICS, scopedEvents, shotLocationNotes, statReading, uniqueEvents, type StatMetric, type StatScope } from "@/lib/statTrends";
+import { ChartNoAxesCombined } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/review/$gameId")({
   staticData: { sitemap: false },
@@ -30,6 +33,8 @@ export const Route = createFileRoute("/_authenticated/review/$gameId")({
           "Box score, colour-coded shot and rebound maps by team or player, plus a shareable PDF game report.",
       },
       { property: "og:title", content: "Game Report — CoachSide" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       {
         property: "og:description",
         content: "Colour-coded location maps, box score and shareable PDF reports.",
@@ -68,20 +73,21 @@ function ReviewPage() {
   const eventsQ = useQuery({
     queryKey: ["events", gameId],
     queryFn: async () => {
+      const queued = (await pendingOps())
+        .filter((o) => o.kind === "insert_event")
+        .map((o) => o.payload as GameEvent)
+        .filter((e) => e.game_id === gameId);
       try {
         const server = await fetchEvents(gameId);
         // Events still waiting in the offline queue belong in the review too.
-        const queued = (await pendingOps())
-          .filter((o) => o.kind === "insert_event")
-          .map((o) => o.payload as GameEvent)
-          .filter((e) => e.game_id === gameId);
-        if (!queued.length) return server;
         const byId = new Map<string, GameEvent>();
         for (const e of [...server, ...queued]) byId.set(e.id, e);
-        return [...byId.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+        const merged = [...byId.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+        void cacheSet(`game-events-${gameId}`, merged).catch(() => undefined);
+        return merged;
       } catch (err) {
         const cached = await cacheGet<GameEvent[]>(`game-events-${gameId}`);
-        if (cached?.length) return cached;
+        if (cached?.length || queued.length) return uniqueEvents([...(cached ?? []), ...queued]);
         throw err;
       }
     },
@@ -92,6 +98,8 @@ function ReviewPage() {
   const [quarterFilter, setQuarterFilter] = useState<number | "ALL">("ALL");
   const [mapType, setMapType] = useState<(typeof MAP_TYPES)[number]>("ALL");
   const [mapZoom, setMapZoom] = useState<CourtZoom>("left");
+  const [trendMetric, setTrendMetric] = useState<StatMetric | null>(null);
+  const [opponentScope, setOpponentScope] = useState(false);
 
   const events = eventsQ.data ?? [];
   const roster = players.data ?? [];
@@ -102,21 +110,24 @@ function ReviewPage() {
   const maxPeriod = events.reduce((m, e) => Math.max(m, e.quarter), periods);
   const periodList = Array.from({ length: maxPeriod }, (_, i) => i + 1);
 
-  const filtered = events.filter(
-    (e) =>
-      (playerFilter === "ALL" || e.player_id === playerFilter) &&
-      (quarterFilter === "ALL" || e.quarter === quarterFilter),
-  );
+  const statScope: StatScope = {
+    ...(playerFilter !== "ALL" && !opponentScope ? { playerId: playerFilter } : {}),
+    ...(quarterFilter !== "ALL" ? { quarter: quarterFilter } : {}),
+    opponent: opponentScope,
+  };
+  const filtered = scopedEvents(events, statScope);
+  const locationNotes = shotLocationNotes(events, statScope);
 
   const mapEvents = filtered.filter((e) => {
     if (e.x == null || e.y == null) return false;
+    const type = opponentScope ? String(e.event_type).replace(/^OPP_/, "") : e.event_type;
     if (mapType === "ALL")
       return ["MADE", "MISS", "FT_MADE", "FT_MISS", "REBOUND", "ASSIST", "STEAL", "TURNOVER", "BLOCK", "FOUL"].includes(
-        String(e.event_type),
+        String(type),
       );
-    if (mapType === "MADE") return e.event_type === "MADE" || e.event_type === "FT_MADE";
-    if (mapType === "MISS") return e.event_type === "MISS" || e.event_type === "FT_MISS";
-    return e.event_type === mapType;
+    if (mapType === "MADE") return type === "MADE" || type === "FT_MADE";
+    if (mapType === "MISS") return type === "MISS" || type === "FT_MISS";
+    return type === mapType;
   });
 
   // Stored x is in half-court units (1 = half line, up to 2 in the backcourt);
@@ -127,7 +138,7 @@ function ReviewPage() {
       mapEvents.map((e) => ({
         e,
         p: toLocal(mapZoom, { x: (e.x as number) / 2, y: e.y as number }),
-      })).filter((m) => m.p.x >= -0.02 && m.p.x <= 1.02),
+      })).filter((m) => m.p.x >= 0 && m.p.x <= 1 && m.p.y >= 0 && m.p.y <= 1),
     [mapEvents, mapZoom],
   );
 
@@ -136,9 +147,9 @@ function ReviewPage() {
   const zones: Zone[] = ["rim", "paint", "midrange", "corner3", "wing3", "top3", "deep3"];
   const zoneRows = zones.map((z) => {
     const shots = filtered.filter(
-      (e) => e.zone === z && (e.event_type === "MADE" || e.event_type === "MISS"),
+      (e) => e.zone === z && e.x != null && e.y != null && ["MADE", "MISS", "OPP_MADE", "OPP_MISS"].includes(e.event_type),
     );
-    const made = shots.filter((e) => e.event_type === "MADE").length;
+    const made = shots.filter((e) => e.event_type === "MADE" || e.event_type === "OPP_MADE").length;
     return { z, made, att: shots.length };
   });
 
@@ -349,10 +360,18 @@ function ReviewPage() {
         ))}
       </Panel>
 
+      {game.data && trendMetric ? <StatTrendSheet teamId={game.data.team_id} metric={trendMetric} scope={statScope}
+        scopeLabel={opponentScope ? "Opponent · team-level" : playerFilter === "ALL" ? "Whole team" : `Player ${jersey(playerFilter)}`}
+        currentGame={game.data} currentEvents={events} currentSubs={subsQ.data ?? []}
+        onClose={() => setTrendMetric(null)} onResetPeriod={() => { setQuarterFilter("ALL"); }} /> : null}
+
       <div className="grid min-w-0 max-w-full grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,420px)]">
         <Panel className="flex min-w-0 max-w-full flex-col gap-2 overflow-hidden">
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <Label>Location map</Label>
+            <BubbleButton size="sm" tone={!opponentScope ? "grape" : "neutral"} onClick={() => setOpponentScope(false)}>Our team</BubbleButton>
+            <BubbleButton size="sm" tone={opponentScope ? "flame" : "neutral"} onClick={() => setOpponentScope(true)}>Opponent · team only</BubbleButton>
+            <Label>Map filters</Label>
             {MAP_TYPES.map((c) => (
               <BubbleButton
                 key={c}
@@ -363,7 +382,7 @@ function ReviewPage() {
                 {c === "ALL" ? "EVERYTHING" : c}
               </BubbleButton>
             ))}
-            <Pill tone="muted">{mapEvents.length} plotted</Pill>
+            <Pill tone="muted">{eventsQ.isPending ? "Loading events…" : `${plotted.length} plotted · ${filtered.length} scoped events`}</Pill>
           </div>
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <BubbleButton
@@ -390,7 +409,7 @@ function ReviewPage() {
               <svg className="pointer-events-none absolute inset-0 h-full w-full">
                 {plotted.map(({ e, p }) => {
                   const c = statColor(String(e.event_type));
-                  const hollow = e.event_type === "MISS" || e.event_type === "FT_MISS";
+                  const hollow = e.event_type === "MISS" || e.event_type === "FT_MISS" || e.event_type === "OPP_MISS" || e.event_type === "OPP_FT_MISS";
                   return (
                     <circle
                       key={e.id}
@@ -408,23 +427,27 @@ function ReviewPage() {
             }
           />
           <div className="flex min-w-0 max-w-full flex-wrap gap-2">
-            {["MADE", "MISS", "REBOUND", "ASSIST", "STEAL", "TURNOVER", "BLOCK", "FOUL"].map((t) => (
-              <span
-                key={t}
-                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-2/70 px-3 py-1 text-xs font-semibold text-foreground"
-              >
-                <span
-                  className="h-2.5 w-2.5 rounded-full"
-                  style={{ background: statColor(t) }}
-                />
-                {STAT_LABELS[t] ?? t}
-              </span>
-            ))}
+            <Label>Counts · compare</Label>
+            {game.data ? (["PTS", "MADE", "MISS", "FT_MADE", "FT_MISS", "REBOUND", "OREB", "DREB", "UNKNOWN_REB", "ASSIST", "STEAL", "TURNOVER", "BLOCK", "FOUL", "OUT_OF_BOUNDS"] as StatMetric[])
+              .filter(t => !opponentScope || !["ASSIST", "STEAL", "BLOCK", "OUT_OF_BOUNDS"].includes(t))
+              .filter(t => !["UNKNOWN_REB", "OUT_OF_BOUNDS"].includes(t) || (game.data && statReading(game.data, events, t, statScope).count > 0))
+              .map(t => <BubbleButton key={t} size="sm" onClick={() => setTrendMetric(t)} aria-label={`${STAT_METRICS[t]} comparison`}>
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: statColor(`${opponentScope ? "OPP_" : ""}${["OREB", "DREB", "UNKNOWN_REB"].includes(t) ? "REBOUND" : t === "PTS" ? "MADE" : t}`) }} />
+                {STAT_METRICS[t]} {eventsQ.isPending ? "…" : game.data ? formatStatReading(statReading(game.data, events, t, statScope)) : "—"}
+                <ChartNoAxesCombined className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              </BubbleButton>) : null}
           </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {game.data ? (["3PT", "2PT", "FG", "FT"] as StatMetric[]).map(t => <BubbleButton key={t} tone={t === "3PT" ? "grape" : "neutral"} className="min-w-0 flex-col rounded-xl py-3" onClick={() => setTrendMetric(t)} aria-label={`${STAT_METRICS[t]} comparison`}>
+              <span className="text-xs">{STAT_METRICS[t]}</span><span className="text-sm font-black">{eventsQ.isPending ? "…" : game.data ? formatStatReading(statReading(game.data, events, t, statScope)) : "—"}</span>
+            </BubbleButton>) : null}
+          </div>
+          <Label>Spatial zone breakdown · location only{coverage.shotLocations.status !== "full" ? ` · ${COVERAGE_LABEL[coverage.shotLocations.status]}` : ""}</Label>
+          {locationNotes.unmapped || locationNotes.corrected ? <Pill tone="flame">{locationNotes.unmapped} unmapped attempts · {locationNotes.corrected} shot-value / location corrections · Overall totals use actual shot values, not zone sums</Pill> : null}
           <div className="flex min-w-0 max-w-full flex-wrap gap-2">
             {zoneRows.map((r) => (
               <Pill key={r.z} tone={r.att ? "grape" : "muted"}>
-                {ZONE_LABEL[r.z]}: {r.made}/{r.att}
+                {ZONE_LABEL[r.z]}: {coverage.shotLocations.status === "none" && !r.att ? "—" : `${r.made}/${r.att}`}
                 {r.att ? ` · ${Math.round((r.made / r.att) * 100)}%` : ""}
               </Pill>
             ))}

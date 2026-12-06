@@ -157,8 +157,8 @@ export type SeasonBundle = {
   subs: Substitution[];
 };
 
-export async function fetchSeasonBundle(opts?: { finalOnly?: boolean }): Promise<SeasonBundle> {
-  const all = await fetchGames();
+export async function fetchSeasonBundle(opts?: { finalOnly?: boolean; teamId?: string }): Promise<SeasonBundle> {
+  const all = opts?.teamId ? await fetchAll<Game>((from, to) => supabase.from("games").select("*").eq("team_id", opts.teamId as string).order("game_date").range(from, to)) : await fetchGames();
   const games = opts?.finalOnly === false ? all : all.filter((g) => g.status === "final");
   const ids = games.map((g) => g.id);
   const [events, subs] = await Promise.all([fetchEventsForGames(ids), fetchSubsForGames(ids)]);
