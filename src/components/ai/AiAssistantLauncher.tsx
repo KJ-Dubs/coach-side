@@ -53,6 +53,7 @@ function CoachAiLauncher() {
       setUpsellOpen(true);
       return;
     }
+    setRequestedTeamId(null);
     setMounted(true);
     setOpen(true);
   };
@@ -132,7 +133,10 @@ function CoachAiLauncher() {
             entitledTeamIds={entitledTeamIds}
             initialPrompt={prompt}
             requestedTeamId={requestedTeamId}
-            onPromptUsed={() => setPrompt(null)}
+            onPromptUsed={() => {
+              setPrompt(null);
+              setRequestedTeamId(null);
+            }}
           />
         </Suspense>
       ) : null}

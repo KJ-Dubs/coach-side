@@ -132,12 +132,19 @@ export default function AiAssistantPanel({
     [current.teams, access.coachTeamIds],
   );
   const [teamId, setTeamId] = useState<string | null>(null);
+  // A requested team (e.g. from AI Play Finder) is applied once; afterwards the
+  // coach's own pick in the team selector wins.
+  const appliedRequest = useRef<string | null>(null);
   useEffect(() => {
-    if (teamId && coachTeams.some((t) => t.id === teamId) && (!requestedTeamId || teamId === requestedTeamId)) return;
+    const freshRequest = requestedTeamId && appliedRequest.current !== requestedTeamId
+      && coachTeams.some((t) => t.id === requestedTeamId) ? requestedTeamId : null;
+    if (!requestedTeamId) appliedRequest.current = null;
+    if (!freshRequest && teamId && coachTeams.some((t) => t.id === teamId)) return;
+    if (freshRequest) appliedRequest.current = freshRequest;
     setTeamId(chooseAssistantTeamId({
       coachTeamIds: coachTeams.map((team) => team.id),
       currentTeamId: current.teamId,
-      requestedTeamId,
+      requestedTeamId: freshRequest,
       entitledTeamIds,
     }));
   }, [coachTeams, current.teamId, teamId, entitledTeamIds, requestedTeamId]);
