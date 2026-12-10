@@ -60,6 +60,10 @@ const READ_TOOL_TITLES: Record<string, string> = {
   get_roster: "Checked the roster",
   list_schedule: "Checked the schedule",
   find_plays: "Found authorized plays",
+  get_game_results: "Checked game results",
+  get_team_stats: "Checked team stats",
+  get_player_stats: "Checked player stats",
+  get_game_box_score: "Checked the box score",
 };
 
 async function loadConversation(conversationId: string): Promise<UIMessage[]> {

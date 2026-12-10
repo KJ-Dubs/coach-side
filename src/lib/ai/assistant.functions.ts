@@ -135,6 +135,11 @@ export const getAiDiagnostics = createServerFn({ method: "GET" })
       endpoint,
       tools: [
         ...COACHSIDE_TOOL_NAMES.filter((n) => ["list_teams", "get_roster", "list_schedule"].includes(n)),
+        "get_game_results",
+        "get_team_stats",
+        "get_player_stats",
+        "get_game_box_score",
+        "find_plays (when AI Play Finder is on)",
         ...PROPOSE_TOOLS,
       ],
       tablesOk: tables.every((t) => !t.error),

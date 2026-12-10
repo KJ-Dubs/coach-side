@@ -11,6 +11,7 @@ export type FakeState = {
   tables: Record<string, Row[]>;
   access: Record<string, unknown>;
   rpcCalls: string[];
+  entitlements?: Record<string, { modules: string[] }>;
 };
 
 let idn = 0;
@@ -26,6 +27,7 @@ class Query implements PromiseLike<{ data: unknown; error: unknown }> {
   private pick: "one" | "maybe" | null = null;
   private orderKey: string | null = null;
   private max: number | null = null;
+  private offset = 0;
   constructor(
     private state: FakeState,
     private table: string,
@@ -63,6 +65,11 @@ class Query implements PromiseLike<{ data: unknown; error: unknown }> {
     this.orderKey = k;
     return this;
   }
+  range(from: number, to: number) {
+    this.offset = from;
+    this.max = to - from + 1;
+    return this;
+  }
   limit(n: number) {
     this.max = n;
     return this;
@@ -98,7 +105,7 @@ class Query implements PromiseLike<{ data: unknown; error: unknown }> {
       const k = this.orderKey;
       out = [...out].sort((a, b) => String(a[k]).localeCompare(String(b[k])));
     }
-    if (this.max != null) out = out.slice(0, this.max);
+    if (this.max != null) out = out.slice(this.offset, this.offset + this.max);
     const copy = out.map((r) => ({ ...r }));
     if (this.pick === "maybe") return { data: copy[0] ?? null, error: null };
     if (this.pick === "one")
@@ -120,6 +127,8 @@ export function fakeDb(state: FakeState): Db {
     rpc: async (name: string, args: Record<string, unknown>) => {
       state.rpcCalls.push(name);
       if (name === "my_access") return { data: state.access, error: null };
+      if (name === "my_team_entitlement")
+        return { data: state.entitlements?.[String(args["_team"])] ?? null, error: null };
       return { data: null, error: { message: `unknown rpc ${name}` } };
     },
   } as unknown as Db;

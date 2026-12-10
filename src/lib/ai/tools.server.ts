@@ -12,6 +12,8 @@ import { stageAction, existingEventsFor } from "./actions.server";
 import { buildEventPreview, buildRosterPreview, previewCounts } from "./preview";
 import { AI_LIMITS } from "./limits";
 import { findPlaysForCoach } from "@/lib/playFinder.server";
+import { gameDetail, gameResults, PLAYER_SORTS, playerStats, teamStats } from "./gamedayStats";
+import { loadTeamStats } from "./gamedayStats.server";
 
 type Ctx = {
   db: Db;
@@ -67,8 +69,64 @@ const extractedPlayer = z.object({
   confidence: z.number().min(0).max(1),
 });
 
+const statsRange = {
+  team_id: z.string().nullable().optional().describe("Team id (each team id is one season). Omit for the selected team."),
+  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe("First game date YYYY-MM-DD."),
+  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe("Last game date YYYY-MM-DD."),
+  last_n: z.number().int().min(1).max(100).nullable().optional().describe("Only the most recent N final games."),
+  opponent: z.string().max(80).nullable().optional().describe("Only games vs this opponent (partial name)."),
+};
+
 export function buildAssistantTools({ db, userId, conversationId, selectedTeamId, playFinderEnabled }: Ctx) {
+  // One load per team per reply; every load re-checks coach + Complete access.
+  const loaded = new Map<string, ReturnType<typeof loadTeamStats>>();
+  const stats = (teamId: string | null | undefined) => {
+    const id = teamId || selectedTeamId;
+    if (!id) throw new CoachSideError("NO_ACCESS", "Select a team (or name one) before asking about stats.");
+    let p = loaded.get(id);
+    if (!p) { p = loadTeamStats(db, id); loaded.set(id, p); p.catch(() => loaded.delete(id)); }
+    return p;
+  };
+  const scope = (team: { name: string; season: string | null }) => ({ team: team.name, season: team.season });
   return {
+    get_game_results: tool({
+      description: "Final GameDay game results for a team/season: every game's score, W/L/T and margin, plus record, points per game, average margin, average win margin and average loss margin. Use for any record, score, win/loss or margin question. Read-only.",
+      inputSchema: z.object(statsRange),
+      execute: ({ team_id, ...range }) => guard(async () => {
+        const { team, bundle } = await stats(team_id);
+        return { scope: scope(team), ...gameResults(bundle, range) };
+      }),
+    }),
+    get_team_stats: tool({
+      description: "Team and opponent GameDay stats over final games: weighted FG/2PT/3PT/FT made-attempts-percentages, shot zones, points, rebounds (OREB/DREB), assists, steals, blocks, turnovers, fouls, assist/turnover ratio, per-game averages over fully tracked games, coverage, game-by-game rows, and optional last-N vs earlier comparison. Use for team strengths/weaknesses, trends and practice-plan input. Read-only.",
+      inputSchema: z.object({ ...statsRange, compare_last_n: z.number().int().min(1).max(20).nullable().optional().describe("Compare the most recent N games against all earlier games, e.g. 5.") }),
+      execute: ({ team_id, compare_last_n, ...range }) => guard(async () => {
+        const { team, bundle } = await stats(team_id);
+        return { scope: scope(team), ...teamStats(bundle, range, compare_last_n) };
+      }),
+    }),
+    get_player_stats: tool({
+      description: "Player GameDay stats over final games. Without `player`: a leaderboard sorted by sort_by (ties share a rank; percentage sorts need min_attempts, defaults FG 10, 2PT 8, 3PT 5, FT 5). With `player` (name or jersey): that player's season line and game log. Use for leaders (turnovers, best 3PT shooter, scoring) and individual questions. Read-only.",
+      inputSchema: z.object({
+        ...statsRange,
+        sort_by: z.enum(PLAYER_SORTS).nullable().optional().describe("pts, ppg, reb, rpg, ast, apg, stl, blk, to, tpg, pf, fg_pct, two_pct, three_pct, ft_pct, three_made, three_att, ast_to."),
+        min_attempts: z.number().int().min(0).max(500).nullable().optional(),
+        player: z.string().max(80).nullable().optional().describe("Player name or jersey number for one player's stats."),
+        limit: z.number().int().min(1).max(25).nullable().optional(),
+      }),
+      execute: ({ team_id, sort_by, min_attempts, player, limit, ...range }) => guard(async () => {
+        const { team, bundle } = await stats(team_id);
+        return { scope: scope(team), ...playerStats(bundle, range, { sort_by, min_attempts, player, limit }) };
+      }),
+    }),
+    get_game_box_score: tool({
+      description: "One final game's box score: score, team and opponent stats, shot zones and every player's line. Identify it by date and/or opponent; omit both for the most recent game. Read-only.",
+      inputSchema: z.object({ team_id: statsRange.team_id, date: statsRange.start_date, opponent: statsRange.opponent }),
+      execute: ({ team_id, date, opponent }) => guard(async () => {
+        const { team, bundle } = await stats(team_id);
+        return { scope: scope(team), ...gameDetail(bundle, { date, opponent }) };
+      }),
+    }),
     list_teams: tool({
       description:
         "List the coach's CoachSide teams (id, name, season, level, timezone). Read-only.",
