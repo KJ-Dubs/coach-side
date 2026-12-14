@@ -1,3 +1,4 @@
+import { foldToNearBasket } from "./shootingZones";
 import { jsPDF } from "jspdf";
 import { statColor } from "./statColors";
 import { ZONE_LABEL, type Zone } from "./court";
@@ -94,12 +95,16 @@ function hexToRgb(hex: string): [number, number, number] {
 function plot(doc: jsPDF, x: number, y: number, w: number, h: number, events: GameEvent[]) {
   for (const e of events) {
     if (e.x == null || e.y == null) continue;
-    if (e.x > 1) continue; // half-court image: backcourt actions are not plotted
+    // Half-court image: field goals at the far basket fold onto the near basket;
+    // other far-half actions are not plotted.
+    const fg = String(e.event_type).replace(/^OPP_/, "");
+    const pt = e.x > 1 && (fg === "MADE" || fg === "MISS") ? foldToNearBasket(e.x, e.y) : { x: e.x, y: e.y };
+    if (pt.x > 1) continue;
     const [r, g, b] = hexToRgb(statColor(String(e.event_type)));
     doc.setFillColor(r, g, b);
     doc.setDrawColor(r, g, b);
-    const cx = x + e.x * w;
-    const cy = y + e.y * h;
+    const cx = x + pt.x * w;
+    const cy = y + pt.y * h;
     if (e.event_type === "MISS" || e.event_type === "FT_MISS") {
       doc.setLineWidth(0.8);
       doc.circle(cx, cy, 2.2, "S");

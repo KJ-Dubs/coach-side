@@ -6,6 +6,7 @@ import { AppShell } from "@/components/AppShell";
 import { BubbleButton, Label, Panel, Pill, StatTile } from "@/components/Bubbles";
 import { trackActivity, trackActivityOnce, notifyProgressChanged } from "@/lib/activity";
 import { Court, toLocal, type CourtZoom } from "@/components/court/Court";
+import { foldToNearBasket } from "@/lib/shootingZones";
 import { fetchEvents, fetchGame, fetchPlayers, fetchSubs } from "@/lib/data";
 import { cacheGet, cacheSet, pendingOps } from "@/lib/offline";
 import { fmtSplit, gameResult, opponentLine, scoreFromEvents } from "@/lib/stats";
@@ -136,7 +137,8 @@ function ReviewPage() {
     () =>
       mapEvents.map((e) => ({
         e,
-        p: toLocal(mapZoom, { x: (e.x as number) / 2, y: e.y as number }),
+        // Half Court folds far-basket field goals onto the near basket (both baskets combined).
+        p: (() => { const t = String(e.event_type).replace(/^OPP_/, ""); const pt = mapZoom === "left" && (t === "MADE" || t === "MISS") ? foldToNearBasket(e.x as number, e.y as number) : { x: e.x as number, y: e.y as number }; return toLocal(mapZoom, { x: pt.x / 2, y: pt.y }); })(),
       })).filter((m) => m.p.x >= 0 && m.p.x <= 1 && m.p.y >= 0 && m.p.y <= 1),
     [mapEvents, mapZoom],
   );

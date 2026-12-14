@@ -2,6 +2,7 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { BubbleButton, Label, Panel, Pill, StatTile } from "@/components/Bubbles";
 import { Court, toLocal, type CourtZoom } from "@/components/court/Court";
+import { foldToNearBasket } from "@/lib/shootingZones";
 import { getPublicGameReport, type PublicGameReport } from "@/lib/gameReport.functions";
 import { gameResult, scoreFromEvents } from "@/lib/stats";
 import { boxRow } from "@/lib/pdf";
@@ -64,7 +65,7 @@ function PublicReport() {
     () =>
       filtered
         .filter((e) => { const t = String(e.event_type).replace(/^OPP_/, ""); return e.x != null && e.y != null && SHOTS.includes(t) && (mapFilter === "ALL" || t === mapFilter); })
-        .map((e) => ({ e, p: toLocal(zoom, { x: (e.x as number) / 2, y: e.y as number }) }))
+        .map((e) => { const t = String(e.event_type).replace(/^OPP_/, ""); const pt = zoom === "left" && (t === "MADE" || t === "MISS") ? foldToNearBasket(e.x as number, e.y as number) : { x: e.x as number, y: e.y as number }; return { e, p: toLocal(zoom, { x: pt.x / 2, y: pt.y }) }; })
         .filter((m) => m.p.x >= 0 && m.p.x <= 1 && m.p.y >= 0 && m.p.y <= 1),
     [filtered, zoom, mapFilter],
   );
