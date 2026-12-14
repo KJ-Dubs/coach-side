@@ -37,7 +37,25 @@ type CheckoutAttempt = {
   square_customer_id: string | null;
   square_checkout_order_id: string | null;
   square_subscription_id: string | null;
+  square_checkout_link_id?: string | null;
+  square_checkout_url?: string | null;
+  updated_at?: string | null;
+  created_at?: string | null;
 };
+
+/** An attempt whose link was never handed to a buyer cannot have been paid.
+ * "review" means link creation failed; "creating" counts only once stale so a
+ * concurrent start is never retired. */
+export function checkoutAttemptNeverIssued(
+  attempt: Pick<CheckoutAttempt, "status" | "square_checkout_order_id" | "square_checkout_link_id" | "square_checkout_url" | "updated_at" | "created_at">,
+  now = Date.now(),
+): boolean {
+  if (attempt.square_checkout_link_id || attempt.square_checkout_order_id || attempt.square_checkout_url) return false;
+  if (attempt.status === "review") return true;
+  if (attempt.status !== "creating") return false;
+  const at = Date.parse(attempt.updated_at ?? attempt.created_at ?? "");
+  return Number.isFinite(at) && now - at > 2 * 60_000;
+}
 
 export type SquareReconcileResult = {
   ok: boolean;
@@ -556,6 +574,7 @@ export async function restoreSquareTeamBilling(teamId: string, requestedAttemptI
       }
     }
 
+    if (!sub && attempt && !requestedAttemptId && checkoutAttemptNeverIssued(attempt)) verifiedUnpaid = true;
     if (!sub) {
       return {
         ok: false,

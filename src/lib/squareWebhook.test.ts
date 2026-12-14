@@ -566,3 +566,20 @@ describe("Durable attempt provenance", () => {
     expect(state.upserts).toBe(0);
   });
 });
+
+describe("checkoutAttemptNeverIssued", async () => {
+  const { checkoutAttemptNeverIssued } = await import("./squareWebhook.server");
+  const base = { square_checkout_order_id: null, square_checkout_link_id: null, square_checkout_url: null, created_at: null };
+  const now = Date.parse("2026-12-14T12:00:00Z");
+  it("retires a failed link creation", () => {
+    expect(checkoutAttemptNeverIssued({ ...base, status: "review", updated_at: "2026-12-14T11:59:59Z" }, now)).toBe(true);
+  });
+  it("retires only stale creating attempts", () => {
+    expect(checkoutAttemptNeverIssued({ ...base, status: "creating", updated_at: "2026-12-14T11:59:30Z" }, now)).toBe(false);
+    expect(checkoutAttemptNeverIssued({ ...base, status: "creating", updated_at: "2026-12-14T11:50:00Z" }, now)).toBe(true);
+  });
+  it("never retires an attempt whose link was issued", () => {
+    expect(checkoutAttemptNeverIssued({ ...base, status: "review", square_checkout_link_id: "L1", updated_at: null }, now)).toBe(false);
+    expect(checkoutAttemptNeverIssued({ ...base, status: "open", square_checkout_url: "u", updated_at: null }, now)).toBe(false);
+  });
+});
