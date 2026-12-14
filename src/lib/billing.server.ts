@@ -185,6 +185,7 @@ export async function createSubscriptionCheckout(input: {
   name: string;
   buyerEmail: string | null;
   idempotencyKey: string;
+  attemptId: string;
 }): Promise<{ id: string; url: string; orderId: string | null }> {
   const res = await squareFetch<{ payment_link?: { id?: string; url?: string; order_id?: string } }>(
     "/v2/online-checkout/payment-links",
@@ -204,7 +205,7 @@ export async function createSubscriptionCheckout(input: {
           ask_for_shipping_address: false,
         },
         pre_populated_data: input.buyerEmail ? { buyer_email: input.buyerEmail } : {},
-        payment_note: `CoachSide team ${input.teamId}`,
+        payment_note: `CoachSide team ${input.teamId} checkout ${input.attemptId}`,
       }),
     },
   );
@@ -283,6 +284,18 @@ export async function getInvoice(invoiceId: string): Promise<SquareInvoice | nul
     `/v2/invoices/${encodeURIComponent(invoiceId)}`,
   );
   return res.invoice ?? null;
+}
+
+export type SquareOrder = {
+  id?: string;
+  state?: string;
+  tenders?: { id?: string; type?: string }[];
+};
+
+/** Read-only payment-link order lookup. OPEN with no tenders proves this attempt was not paid. */
+export async function getOrder(orderId: string): Promise<SquareOrder | null> {
+  const res = await squareFetch<{ order?: SquareOrder }>(`/v2/orders/${encodeURIComponent(orderId)}`);
+  return res.order ?? null;
 }
 
 /** Read-only subscription search used by webhook recovery and Restore Membership. */

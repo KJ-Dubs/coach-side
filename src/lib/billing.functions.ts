@@ -271,7 +271,8 @@ export const startTeamCheckout = createServerFn({ method: "POST" })
     const modules = [...new Set(data.modules)] as ModuleKey[];
     const origin = safeReturnOrigin(data.origin);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: rowData } = await supabaseAdmin.from("team_billing").select("*").eq("team_id", data.teamId).maybeSingle();
+    const { data: rowData, error: rowError } = await supabaseAdmin.from("team_billing").select("*").eq("team_id", data.teamId).maybeSingle();
+    if (rowError) throw new Error(`Could not read team billing: ${rowError.message}`);
     const row = (rowData ?? null) as BillingRow | null;
 
     try {
@@ -312,25 +313,57 @@ export const startTeamCheckout = createServerFn({ method: "POST" })
         return { ok: true, url: `${origin}/membership?changed=renewal` };
       }
 
-      // Before replacing an older open checkout, verify whether Square already
-      // created and activated its subscription. Recovery is read-only at Square
-      // and prevents a second checkout after a missed webhook.
-      if (row?.["square_checkout_link_id"] && !row.square_subscription_id) {
-        const { restoreSquareTeamBilling } = await import("./squareWebhook.server");
-        const recovered = await restoreSquareTeamBilling(data.teamId);
-        if (recovered.state === "active") {
-          return { ok: true, url: `${origin}/membership?checkout=complete&team=${data.teamId}` };
-        }
-        if (recovered.state === "ambiguous" || recovered.state === "error") {
-          return { ok: false, reason: recovered.reason ?? GENERIC_UNAVAILABLE, setupIncomplete: false };
-        }
+      // Recover the explicit team's existing attempt before creating anything.
+      // Exact order evidence can prove an abandoned checkout unpaid; provider
+      // failures and ambiguous possibly-paid attempts remain blocked.
+      const { restoreSquareTeamBilling } = await import("./squareWebhook.server");
+      const recovered = await restoreSquareTeamBilling(data.teamId);
+      if (recovered.state === "active") {
+        const attemptQuery = recovered.attemptId ? `&attempt=${recovered.attemptId}` : "";
+        return { ok: true, url: `${origin}/membership?checkout=complete&team=${data.teamId}${attemptQuery}` };
+      }
+      if (recovered.state === "ambiguous" || recovered.state === "error") {
+        return { ok: false, reason: recovered.reason ?? GENERIC_UNAVAILABLE, setupIncomplete: false };
       }
 
-      // A recent unpaid checkout for the same plan is reopened, not duplicated.
+      // Reopening the same link never creates another subscription, even when
+      // Square cannot currently confirm the old order.
       const reuse = reusableCheckout(row as never, variation, modules);
       if (reuse) return { ok: true, url: reuse };
 
-      const { data: profile } = await supabaseAdmin.from("profiles").select("email,full_name").eq("id", context.userId).maybeSingle();
+      const hadPreviousAttempt = !!row?.["square_checkout_link_id"] || !!recovered.attemptId;
+      if (hadPreviousAttempt && !recovered.verifiedUnpaid) {
+        return {
+          ok: false,
+          reason: recovered.reason ?? "Square could not verify the previous checkout. Restore Membership before starting another.",
+          setupIncomplete: false,
+        };
+      }
+
+      // Retire only a proven-unpaid attempt. Its row remains for late webhooks.
+      if (recovered.attemptId) {
+        const { error: abandonError } = await supabaseAdmin
+          .from("square_checkout_attempts")
+          .update({ status: "abandoned", last_error: null, updated_at: new Date().toISOString() })
+          .eq("id", recovered.attemptId);
+        if (abandonError) throw new Error(`Could not retire the unpaid checkout attempt: ${abandonError.message}`);
+      } else if (row?.["square_checkout_link_id"]) {
+        const { error: legacyError } = await supabaseAdmin.from("square_checkout_attempts").insert({
+          team_id: data.teamId,
+          billing_owner: context.userId,
+          modules: (row["pending_modules"] as ModuleKey[] | null) ?? modules,
+          plan_variation_id: String(row["square_checkout_variation_id"] ?? variation),
+          square_customer_id: row.square_customer_id ?? null,
+          square_checkout_link_id: String(row["square_checkout_link_id"]),
+          square_checkout_order_id: (row["square_checkout_order_id"] as string | null) ?? null,
+          square_checkout_url: (row["square_checkout_url"] as string | null) ?? null,
+          status: "abandoned",
+        });
+        if (legacyError) throw new Error(`Could not preserve the previous checkout attempt: ${legacyError.message}`);
+      }
+
+      const { data: profile, error: profileError } = await supabaseAdmin.from("profiles").select("email,full_name").eq("id", context.userId).maybeSingle();
+      if (profileError) throw new Error(`Could not read checkout owner: ${profileError.message}`);
       const email = (profile?.email as string | null) ?? null;
       const customerId = await sq.findOrCreateCustomer({
         existingId: row?.square_customer_id ?? null,
@@ -339,19 +372,61 @@ export const startTeamCheckout = createServerFn({ method: "POST" })
         referenceId: data.teamId,
         idempotencyKey: `cust-${data.teamId}`,
       });
-      // Same team + plan within a 30-minute window → Square returns the same link.
-      const bucket = Math.floor(Date.now() / (30 * 60_000));
-      const link = await sq.createSubscriptionCheckout({
-        planVariationId: variation,
-        priceCents: priceCentsFor(modules),
-        teamId: data.teamId,
-        redirectUrl: `${origin}/membership?checkout=complete&team=${data.teamId}`,
-        name: planName(modules),
-        buyerEmail: email,
-        idempotencyKey: `link-${data.teamId}-${[...modules].sort().join(".")}-${bucket}`,
-      });
 
-      await supabaseAdmin.from("team_billing").upsert(
+      // The durable attempt id is the Square idempotency identity. A partial
+      // unique index prevents concurrent starts for this team.
+      const attemptId = crypto.randomUUID();
+      const { error: attemptError } = await supabaseAdmin.from("square_checkout_attempts").insert({
+        id: attemptId,
+        team_id: data.teamId,
+        billing_owner: context.userId,
+        modules,
+        plan_variation_id: variation,
+        square_customer_id: customerId,
+        status: "creating",
+      });
+      if (attemptError) {
+        if (attemptError.code === "23505") {
+          return { ok: false, reason: "Another checkout for this team is already being prepared. Please retry in a moment.", setupIncomplete: false };
+        }
+        throw new Error(`Could not record checkout attempt: ${attemptError.message}`);
+      }
+
+      let link: { id: string; url: string; orderId: string | null };
+      try {
+        link = await sq.createSubscriptionCheckout({
+          planVariationId: variation,
+          priceCents: priceCentsFor(modules),
+          teamId: data.teamId,
+          redirectUrl: `${origin}/membership?checkout=complete&team=${data.teamId}&attempt=${attemptId}`,
+          name: planName(modules),
+          buyerEmail: email,
+          idempotencyKey: `link-${attemptId}`,
+          attemptId,
+        });
+      } catch (error) {
+        const { error: reviewError } = await supabaseAdmin
+          .from("square_checkout_attempts")
+          .update({ status: "review", last_error: error instanceof Error ? error.message : "Square checkout failed", updated_at: new Date().toISOString() })
+          .eq("id", attemptId);
+        if (reviewError) console.error("Could not mark Square checkout for review", reviewError.message);
+        throw error;
+      }
+
+      const now = new Date().toISOString();
+      const { error: openError } = await supabaseAdmin
+        .from("square_checkout_attempts")
+        .update({
+          status: "open",
+          square_checkout_link_id: link.id,
+          square_checkout_order_id: link.orderId,
+          square_checkout_url: link.url,
+          updated_at: now,
+        })
+        .eq("id", attemptId);
+      if (openError) throw new Error(`Could not save Square checkout provenance: ${openError.message}`);
+
+      const { error: billingError } = await supabaseAdmin.from("team_billing").upsert(
         {
           team_id: data.teamId,
           billing_owner: context.userId,
@@ -361,11 +436,13 @@ export const startTeamCheckout = createServerFn({ method: "POST" })
           square_checkout_order_id: link.orderId,
           square_checkout_url: link.url,
           square_checkout_variation_id: variation,
-          square_checkout_started_at: new Date().toISOString(),
+          square_checkout_started_at: now,
         },
         { onConflict: "team_id" },
       );
-      await supabaseAdmin.from("product_activity_events").insert({ user_id: context.userId, event_type: "checkout_started", team_id: data.teamId });
+      if (billingError) throw new Error(`Could not save team checkout: ${billingError.message}`);
+      const { error: activityError } = await supabaseAdmin.from("product_activity_events").insert({ user_id: context.userId, event_type: "checkout_started", team_id: data.teamId });
+      if (activityError) console.error("Could not record checkout activity", activityError.message);
       return { ok: true, url: link.url };
     } catch (e) {
       return { ok: false, reason: friendly(e), setupIncomplete: false };
@@ -450,12 +527,12 @@ export type RestoreMembershipResult = {
 /** Coach-safe recovery: verifies Square first and never creates another checkout. */
 export const restoreTeamMembership = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ teamId: z.string().uuid() }).parse(d))
+  .inputValidator((d: unknown) => z.object({ teamId: z.string().uuid(), attemptId: z.string().uuid().optional() }).parse(d))
   .handler(async ({ data, context }): Promise<RestoreMembershipResult> => {
     const admin = await isAdmin(context.supabase);
     if (!admin) await assertCoach(context.supabase as unknown as RpcClient, data.teamId);
     const { restoreSquareTeamBilling } = await import("./squareWebhook.server");
-    const result = await restoreSquareTeamBilling(data.teamId);
+    const result = await restoreSquareTeamBilling(data.teamId, data.attemptId);
     return { ok: result.ok, state: result.state, status: result.status, modules: result.modules, reason: result.reason };
   });
 

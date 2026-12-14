@@ -43,6 +43,7 @@ import {
   setAccessCodeActive,
 } from "@/lib/billing.functions";
 import { BillingDiagnosticsPanel } from "@/components/admin/BillingDiagnosticsPanel";
+import { resolveMembershipReturn } from "@/lib/membershipReturn";
 import { AI_FUTURE_BENEFIT_BODY, AI_FUTURE_BENEFIT_TITLE } from "@/lib/aiAccess";
 import { useAiAvailability } from "@/lib/aiAssistant";
 
@@ -72,6 +73,7 @@ export const Route = createFileRoute("/_authenticated/membership")({
     team: typeof s["team"] === "string" ? s["team"] : undefined,
     checkout: typeof s["checkout"] === "string" ? s["checkout"] : undefined,
     changed: typeof s["changed"] === "string" ? s["changed"] : undefined,
+    attempt: typeof s["attempt"] === "string" ? s["attempt"] : undefined,
   }),
   component: MembershipPage,
 });
@@ -81,6 +83,7 @@ type MembershipSearch = {
   team?: string | undefined;
   checkout?: string | undefined;
   changed?: string | undefined;
+  attempt?: string | undefined;
 };
 
 /**
@@ -236,6 +239,7 @@ function MembershipPage() {
   const role = resolveRole(access);
   const { teams, team, teamId, setTeam } = useCurrentTeam();
   const qc = useQueryClient();
+  const search = Route.useSearch();
 
   const billingFn = useServerFn(getTeamBilling);
   const configFn = useServerFn(getBillingConfig);
@@ -243,27 +247,25 @@ function MembershipPage() {
   const cancelFn = useServerFn(cancelTeamMembership);
   const restoreFn = useServerFn(restoreTeamMembership);
 
-  // Return from checkout or a plan change. Only the payment webhook unlocks access;
-  // this just tells the coach what is happening while we wait for it.
+  // Return from checkout or a plan change. Only verified Square recovery unlocks
+  // access, and only after the explicit checkout team is loaded and selected.
   const [returnState, setReturnState] = useState<null | "checkout" | "now" | "renewal" | "stripe">(null);
+  const [returnTeamId, setReturnTeamId] = useState<string | null>(null);
+  const [returnAttemptId, setReturnAttemptId] = useState<string | null>(null);
   const [waitStarted, setWaitStarted] = useState<number | null>(null);
   useEffect(() => {
-    const sp = new URLSearchParams(window.location.search);
-    const changed = sp.get("changed");
-    const next =
-      sp.get("checkout") === "complete"
-        ? "checkout"
-        : changed === "now" || changed === "renewal" || changed === "stripe"
-          ? changed
-          : null;
-    if (!next) return;
-    const wanted = sp.get("team");
-    if (wanted && teams.some((t) => t.id === wanted) && wanted !== teamId) setTeam(wanted);
-    setReturnState(next);
+    const action = resolveMembershipReturn(search, teams, teamId);
+    if (action.kind === "none" || action.kind === "waiting") return;
+    if (action.kind === "switch") {
+      setTeam(action.teamId);
+      return;
+    }
+    setReturnState(action.state);
+    setReturnTeamId(action.teamId);
+    setReturnAttemptId(action.attemptId);
     setWaitStarted(Date.now());
-    window.history.replaceState(null, "", window.location.pathname);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [teams.length]);
+    void navigate({ to: "/membership", search: {}, replace: true });
+  }, [search, teams, teamId, setTeam, navigate]);
 
   const config = useQuery({ queryKey: ["billing-config"], queryFn: () => configFn({}) });
   const billing = useQuery({
@@ -290,9 +292,9 @@ function MembershipPage() {
   // Checkout return actively reconciles the existing Square subscription. It
   // never creates another checkout; pending remains explicit until Square verifies.
   const restore = useQuery({
-    queryKey: ["restore-membership", teamId, returnState],
-    queryFn: () => restoreFn({ data: { teamId: teamId! } }),
-    enabled: returnState === "checkout" && !!teamId && role.isCoach && !activated,
+    queryKey: ["restore-membership", teamId, returnState, returnAttemptId],
+    queryFn: () => restoreFn({ data: { teamId: teamId!, ...(returnAttemptId ? { attemptId: returnAttemptId } : {}) } }),
+    enabled: returnState === "checkout" && !!teamId && teamId === returnTeamId && role.isCoach && !activated,
     refetchInterval: () =>
       returnState === "checkout" && !activated && waitStarted !== null && Date.now() - waitStarted < 120_000 ? 4000 : false,
     retry: false,
@@ -312,12 +314,21 @@ function MembershipPage() {
   const total = priceFor(picked);
   const complete = isComplete(picked);
   const [codeInput, setCodeInput] = useState("");
+  useEffect(() => {
+    setSelected(null);
+    if (returnTeamId && returnTeamId !== teamId) {
+      setReturnState(null);
+      setReturnTeamId(null);
+      setReturnAttemptId(null);
+      setWaitStarted(null);
+    }
+  }, [teamId, returnTeamId]);
 
   // "Upgrade to Complete" links: switch to the team they came from and
-  // preselect Complete so checkout is one tap away.
-  const search = Route.useSearch();
+  // preselect Complete so checkout is one tap away. Checkout returns have their
+  // own guarded effect above.
   useEffect(() => {
-    if (search.team && teams.some((t) => t.id === search.team) && search.team !== teamId) {
+    if (!search.checkout && search.team && teams.some((t) => t.id === search.team) && search.team !== teamId) {
       setTeam(search.team);
     }
     if (search.plan === "complete") {
@@ -349,18 +360,27 @@ function MembershipPage() {
   });
 
   const checkout = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (request: { teamId: string; modules: ModuleKey[] }) => {
       const { startTeamCheckout } = await import("@/lib/billing.functions");
       return startTeamCheckout({
-        data: { teamId: teamId!, modules: picked, origin: window.location.origin },
+        data: { teamId: request.teamId, modules: request.modules, origin: window.location.origin },
       });
     },
-    onSuccess: (r) => {
+    onSuccess: (r, request) => {
+      if (request.teamId !== teamId) {
+        toast.error("Team changed before checkout opened. Please retry for the selected team.");
+        return;
+      }
       if (r.ok) window.location.assign(r.url);
       else toast.error(r.reason);
     },
     onError: () => toast.error("Checkout is temporarily unavailable."),
   });
+  useEffect(() => {
+    checkout.reset();
+    // Reset only when the selected team changes, not on every mutation render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [teamId]);
 
   const cancel = useMutation({
     mutationFn: () => cancelFn({ data: { teamId: teamId! } }),
@@ -578,7 +598,7 @@ function MembershipPage() {
             disabled={
               !teamId || !picked.length || !checkoutAvailable || checkout.isPending || complimentaryComplete || (b?.hasSubscription && samePlan)
             }
-            onClick={() => checkout.mutate()}
+            onClick={() => checkout.mutate({ teamId: teamId!, modules: picked })}
           >
             {complimentaryComplete
               ? "Complete included — no checkout needed"

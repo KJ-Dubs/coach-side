@@ -3512,6 +3512,66 @@ export type Database = {
         }
         Relationships: []
       }
+      square_checkout_attempts: {
+        Row: {
+          billing_owner: string
+          created_at: string
+          id: string
+          last_error: string | null
+          modules: string[]
+          plan_variation_id: string
+          square_checkout_link_id: string | null
+          square_checkout_order_id: string | null
+          square_checkout_url: string | null
+          square_customer_id: string | null
+          square_subscription_id: string | null
+          status: string
+          team_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          billing_owner: string
+          created_at?: string
+          id?: string
+          last_error?: string | null
+          modules?: string[]
+          plan_variation_id: string
+          square_checkout_link_id?: string | null
+          square_checkout_order_id?: string | null
+          square_checkout_url?: string | null
+          square_customer_id?: string | null
+          square_subscription_id?: string | null
+          status?: string
+          team_id: string
+          updated_at?: string
+        }
+        Update: {
+          billing_owner?: string
+          created_at?: string
+          id?: string
+          last_error?: string | null
+          modules?: string[]
+          plan_variation_id?: string
+          square_checkout_link_id?: string | null
+          square_checkout_order_id?: string | null
+          square_checkout_url?: string | null
+          square_customer_id?: string | null
+          square_subscription_id?: string | null
+          status?: string
+          team_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "square_checkout_attempts_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       substitutions: {
         Row: {
           clock_seconds: number

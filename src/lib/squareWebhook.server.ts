@@ -27,6 +27,18 @@ type Payload = {
 
 type ReconcileState = "active" | "pending" | "ambiguous" | "error";
 
+type CheckoutAttempt = {
+  id: string;
+  team_id: string;
+  status: string;
+  modules: ModuleKey[];
+  plan_variation_id: string;
+  billing_owner: string;
+  square_customer_id: string | null;
+  square_checkout_order_id: string | null;
+  square_subscription_id: string | null;
+};
+
 export type SquareReconcileResult = {
   ok: boolean;
   state: ReconcileState;
@@ -35,6 +47,9 @@ export type SquareReconcileResult = {
   modules: ModuleKey[];
   reason: string | null;
   subscriptionId: string | null;
+  /** Exact Square order evidence that this attempt has no payment. */
+  verifiedUnpaid?: boolean;
+  attemptId?: string | null;
 };
 
 const NO_TEAM = "No CoachSide team matched this Square subscription";
@@ -55,15 +70,24 @@ function uniqueTeam(rows: { team_id: string }[] | null | undefined, source: stri
   return ids[0] ?? null;
 }
 
-/** Resolve only an exact, unique existing-checkout match. Never guess across teams. */
+/** Resolve only durable subscription/order evidence. Customer and email never grant a team match. */
 async function resolveTeam(
   db: Db,
   sub: square.SquareSubscription,
   orderHint: string | null,
-): Promise<{ teamId: string | null; orderId: string | null }> {
-  const bySub = await db.from("team_billing").select("team_id").eq("square_subscription_id", sub.id);
-  const direct = uniqueTeam(bySub.data as { team_id: string }[] | null, "this subscription ID");
-  if (direct) return { teamId: direct, orderId: orderHint };
+): Promise<{ teamId: string | null; orderId: string | null; attemptId: string | null }> {
+  const [bySub, attemptBySub] = await Promise.all([
+    db.from("team_billing").select("team_id").eq("square_subscription_id", sub.id),
+    db.from("square_checkout_attempts").select("id, team_id").eq("square_subscription_id", sub.id),
+  ]);
+  if (bySub.error) throw new Error(`Could not verify Square subscription ownership: ${bySub.error.message}`);
+  if (attemptBySub.error) throw new Error(`Could not verify checkout-attempt ownership: ${attemptBySub.error.message}`);
+  const direct = uniqueTeam(
+    [...((bySub.data ?? []) as { team_id: string }[]), ...((attemptBySub.data ?? []) as { team_id: string }[])],
+    "this subscription ID",
+  );
+  const directAttempt = (attemptBySub.data ?? []) as { id: string; team_id: string }[];
+  if (direct) return { teamId: direct, orderId: orderHint, attemptId: directAttempt[0]?.id ?? null };
 
   // The invoice's real order is more reliable than the draft payment-link order.
   let orderId = orderHint;
@@ -72,41 +96,36 @@ async function resolveTeam(
     orderId = (await square.getInvoice(invoiceId).catch(() => null))?.order_id ?? null;
   }
   if (orderId) {
-    const byOrder = await db.from("team_billing").select("team_id").eq("square_checkout_order_id", orderId);
-    const matched = uniqueTeam(byOrder.data as { team_id: string }[] | null, "this order ID");
-    if (matched) return { teamId: matched, orderId };
+    const [byOrder, attemptByOrder] = await Promise.all([
+      db.from("team_billing").select("team_id").eq("square_checkout_order_id", orderId),
+      db.from("square_checkout_attempts").select("id, team_id").eq("square_checkout_order_id", orderId),
+    ]);
+    if (byOrder.error) throw new Error(`Could not verify Square order ownership: ${byOrder.error.message}`);
+    if (attemptByOrder.error) throw new Error(`Could not verify checkout-order ownership: ${attemptByOrder.error.message}`);
+    const matched = uniqueTeam(
+      [...((byOrder.data ?? []) as { team_id: string }[]), ...((attemptByOrder.data ?? []) as { team_id: string }[])],
+      "this order ID",
+    );
+    const attempt = ((attemptByOrder.data ?? []) as { id: string; team_id: string }[])[0];
+    // An unknown order is not permission to fall back to a shared customer.
+    return { teamId: matched, orderId, attemptId: attempt?.id ?? null };
   }
 
+  // Preserve the legacy ambiguity guard, but never treat a unique customer or
+  // email match as proof that a subscription belongs to that team.
   const variation = sub.plan_variation_id ?? "";
-  const open = () =>
-    db
+  if (sub.customer_id && variation) {
+    const byCustomer = await db
       .from("team_billing")
-      .select("team_id, billing_owner")
+      .select("team_id")
       .not("square_checkout_link_id", "is", null)
       .is("square_subscription_id", null)
-      .eq("square_checkout_variation_id", variation);
-
-  if (sub.customer_id && variation) {
-    const byCustomer = await open().eq("square_customer_id", sub.customer_id);
-    const matched = uniqueTeam(byCustomer.data as { team_id: string }[] | null, "this customer and plan");
-    if (matched) return { teamId: matched, orderId };
+      .eq("square_checkout_variation_id", variation)
+      .eq("square_customer_id", sub.customer_id);
+    if (byCustomer.error) throw new Error(`Could not check ambiguous Square customer matches: ${byCustomer.error.message}`);
+    uniqueTeam(byCustomer.data as { team_id: string }[] | null, "this customer and plan");
   }
-
-  // A checkout can create a different Square customer. Email is only a final
-  // fallback and still requires exactly one open checkout for this exact plan.
-  if (sub.customer_id && variation && process.env["SQUARE_ACCESS_TOKEN"]) {
-    const email = await square.getCustomerEmail(sub.customer_id).catch(() => null);
-    if (email) {
-      const { data: people } = await db.from("profiles").select("id").ilike("email", email);
-      const ids = ((people ?? []) as { id: string }[]).map((p) => p.id);
-      if (ids.length) {
-        const byEmail = await open().in("billing_owner", ids);
-        const matched = uniqueTeam(byEmail.data as { team_id: string }[] | null, "this email and plan");
-        if (matched) return { teamId: matched, orderId };
-      }
-    }
-  }
-  return { teamId: null, orderId };
+  return { teamId: null, orderId, attemptId: null };
 }
 
 async function reconcileVerifiedSubscription(
@@ -121,10 +140,13 @@ async function reconcileVerifiedSubscription(
   },
 ): Promise<SquareReconcileResult> {
   const resolved = await resolveTeam(db, sub, context.orderHint ?? null);
-  if (context.expectedTeamId && resolved.teamId && resolved.teamId !== context.expectedTeamId) {
+  if (context.expectedTeamId && !resolved.teamId) {
+    throw new Error("Square subscription has no verified subscription or order match for this team; no membership was changed.");
+  }
+  if (context.expectedTeamId && resolved.teamId !== context.expectedTeamId) {
     throw new Error("Square matched a different CoachSide team; no membership was changed.");
   }
-  const teamId = context.expectedTeamId ?? resolved.teamId;
+  const teamId = resolved.teamId;
   if (!teamId) {
     return {
       ok: false,
@@ -143,7 +165,23 @@ async function reconcileVerifiedSubscription(
     throw new Error("This team already has a different Square subscription; no membership was changed.");
   }
 
-  const result = reconcileSquareSubscription({ prev, sub, variations: square.variationMap() });
+  let reconcilePrev = prev;
+  if (resolved.attemptId) {
+    const { data: attempt, error: attemptError } = await db
+      .from("square_checkout_attempts")
+      .select("modules, billing_owner")
+      .eq("id", resolved.attemptId)
+      .maybeSingle();
+    if (attemptError) throw new Error(`Could not read the matched checkout attempt: ${attemptError.message}`);
+    if (attempt) {
+      reconcilePrev = {
+        ...prev,
+        pending_modules: (attempt.modules as ModuleKey[]),
+        billing_owner: (prev?.billing_owner as string | null) ?? (attempt.billing_owner as string),
+      };
+    }
+  }
+  const result = reconcileSquareSubscription({ prev: reconcilePrev, sub, variations: square.variationMap() });
   const now = new Date().toISOString();
   const stamp = {
     last_webhook_at: now,
@@ -165,7 +203,21 @@ async function reconcileVerifiedSubscription(
     .upsert({ team_id: teamId, ...patch } as never, { onConflict: "team_id" });
   if (upErr) throw new Error(upErr.message);
 
-  const owner = (prev?.billing_owner as string | null) ?? null;
+  if (resolved.attemptId) {
+    const terminal = ["active", "grace", "past_due", "canceled"].includes(String(patch["status"] ?? ""));
+    const { error: attemptError } = await db
+      .from("square_checkout_attempts")
+      .update({
+        square_subscription_id: sub.id,
+        status: terminal ? "completed" : "open",
+        last_error: result.error,
+        updated_at: now,
+      })
+      .eq("id", resolved.attemptId);
+    if (attemptError) throw new Error(`Could not update Square checkout attempt: ${attemptError.message}`);
+  }
+
+  const owner = (reconcilePrev?.billing_owner as string | null) ?? null;
   if (owner && patch["status"] === "active" && prev?.status !== "active") {
     await db.from("product_activity_events").insert({ user_id: owner, event_type: "paid_active", team_id: teamId });
   }
@@ -406,75 +458,139 @@ export async function retrySquareWebhookEvent(eventId: string): Promise<SquareRe
 }
 
 /**
- * Read-only Square lookup + idempotent team_billing reconciliation. This never
- * creates a checkout, customer, subscription, invoice, payment or cancellation.
+ * Read-only Square lookup + idempotent reconciliation. Exact attempt/order
+ * evidence wins over shared-customer searches; uncertain payments stay queued.
  */
-export async function restoreSquareTeamBilling(teamId: string): Promise<SquareReconcileResult> {
+export async function restoreSquareTeamBilling(teamId: string, requestedAttemptId?: string): Promise<SquareReconcileResult> {
   const { adminDb } = await import("./notify.server");
   const db = await adminDb();
-  const { data: row } = await db.from("team_billing").select("*").eq("team_id", teamId).maybeSingle();
-  if (!row) {
-    return { ok: false, state: "pending", teamId, status: "free", modules: [], reason: "No Square checkout is waiting for this team.", subscriptionId: null };
+  const { data: row, error: rowError } = await db.from("team_billing").select("*").eq("team_id", teamId).maybeSingle();
+  if (rowError) throw new Error(`Could not read team billing: ${rowError.message}`);
+  const { data: attemptData, error: attemptReadError } = await db
+    .from("square_checkout_attempts")
+    .select("*")
+    .eq("team_id", teamId)
+    .order("created_at", { ascending: false })
+    .limit(100);
+  if (attemptReadError) throw new Error(`Could not read Square checkout attempts: ${attemptReadError.message}`);
+  const attempts = (attemptData ?? []) as CheckoutAttempt[];
+  if (requestedAttemptId && !attempts.some((attempt) => attempt.id === requestedAttemptId)) {
+    return { ok: false, state: "error", teamId, status: row?.status ?? "free", modules: [], reason: "This checkout return does not belong to the selected team.", subscriptionId: null };
+  }
+  const attempt = requestedAttemptId
+    ? attempts.find((candidate) => candidate.id === requestedAttemptId) ?? null
+    : attempts.find((candidate) => ["creating", "open", "review"].includes(candidate.status)) ?? null;
+  const liveStoredSubscription = !!row?.square_subscription_id && ["active", "grace", "past_due", "pending"].includes(row.status ?? "free");
+  if (!attempt && !row?.square_checkout_link_id && !liveStoredSubscription) {
+    return { ok: false, state: "pending", teamId, status: row?.status ?? "free", modules: [], reason: "No Square checkout is waiting for this team.", subscriptionId: null, attemptId: null };
   }
 
   try {
     let sub: square.SquareSubscription | null = null;
-    if (row.square_subscription_id) {
-      sub = (await square.getSubscription(row.square_subscription_id)).sub;
-    } else if (row.square_customer_id) {
-      const found = await square.searchSubscriptions({ customerId: row.square_customer_id });
-      // A coach's Square customer is shared across teams. Subscriptions already
-      // assigned to another team are not candidates for this pending checkout.
-      // Exclude them before uniqueness checks, but keep unlinked candidates
-      // subject to the existing ambiguity and verified team-match guards.
-      const ids = found.map((candidate) => candidate.id).filter(Boolean);
-      const linked = ids.length
-        ? await db.from("team_billing").select("team_id, square_subscription_id").in("square_subscription_id", ids).limit(1000)
-        : { data: [], error: null };
-      if (linked.error) throw new Error(`Could not verify Square subscription ownership: ${linked.error.message}`);
-      if ((linked.data?.length ?? 0) >= 1000) throw new Error("Square subscription ownership lookup exceeded its safe limit; no membership was changed.");
-      const linkedRows = (linked.data ?? []) as { team_id: string; square_subscription_id: string | null }[];
-      const otherTeamIds = new Set(
-        linkedRows.filter((billing) => billing.team_id !== teamId).map((billing) => billing.square_subscription_id),
-      );
-      const candidates = found.filter((candidate) => !otherTeamIds.has(candidate.id));
-      const choice = chooseRestorableSubscription(candidates, row.square_checkout_variation_id ?? row.square_plan_variation_id ?? null);
-      if (choice.state === "ambiguous") {
-        return { ok: false, state: "ambiguous", teamId, status: row.status ?? "free", modules: [], reason: "More than one Square subscription matches this customer and plan. No team was changed.", subscriptionId: null };
+    let orderId = attempt?.square_checkout_order_id ?? row?.square_checkout_order_id ?? null;
+    let verifiedUnpaid = false;
+    let orderCheckError: unknown = null;
+    const subscriptionId = (liveStoredSubscription ? row?.square_subscription_id : null) ?? attempt?.square_subscription_id ?? null;
+    const customerId = row?.square_customer_id ?? attempt?.square_customer_id ?? null;
+    const variation = attempt?.plan_variation_id ?? row?.square_checkout_variation_id ?? row?.square_plan_variation_id ?? null;
+    // A stored checkout order is not evidence that a newly found subscription
+    // belongs to it. Only a direct subscription link or its invoice can supply that proof.
+    let verifiedSubscriptionOrderId = subscriptionId ? orderId : null;
+
+    if (subscriptionId) {
+      sub = (await square.getSubscription(subscriptionId)).sub;
+    } else {
+      if (orderId) {
+        try {
+          const order = await square.getOrder(orderId);
+          verifiedUnpaid = order?.state?.toUpperCase() === "OPEN" && (order.tenders ?? []).length === 0;
+        } catch (error) {
+          orderCheckError = error;
+        }
       }
-      sub = choice.subscription;
+
+      // A proven-unpaid exact order needs no customer-wide guess. Otherwise,
+      // inspect subscriptions and prefer exact invoice/order evidence.
+      if (!verifiedUnpaid && customerId) {
+        let found: square.SquareSubscription[];
+        try {
+          found = await square.searchSubscriptions({ customerId });
+        } catch (error) {
+          if (orderCheckError) throw new Error(`Square could not verify this checkout: ${messageOf(orderCheckError)}; ${messageOf(error)}`);
+          throw error;
+        }
+        const ids = found.map((candidate) => candidate.id).filter(Boolean);
+        const linked = ids.length
+          ? await db.from("team_billing").select("team_id, square_subscription_id").in("square_subscription_id", ids).limit(1000)
+          : { data: [], error: null };
+        if (linked.error) throw new Error(`Could not verify Square subscription ownership: ${linked.error.message}`);
+        if ((linked.data?.length ?? 0) >= 1000) throw new Error("Square subscription ownership lookup exceeded its safe limit; no membership was changed.");
+        const linkedRows = (linked.data ?? []) as { team_id: string; square_subscription_id: string | null }[];
+        const otherTeamIds = new Set(
+          linkedRows.filter((billing) => billing.team_id !== teamId).map((billing) => billing.square_subscription_id),
+        );
+        const candidates = found.filter((candidate) => !otherTeamIds.has(candidate.id));
+        if (candidates.length > 12) throw new Error("Too many unlinked Square subscriptions require review; no membership was changed.");
+
+        const evidenced: { candidate: square.SquareSubscription; teamId: string | null; orderId: string | null }[] = [];
+        for (const candidate of candidates) {
+          const resolved = await resolveTeam(db, candidate, null);
+          evidenced.push({ candidate, teamId: resolved.teamId, orderId: resolved.orderId });
+        }
+        const own = evidenced.filter((candidate) => candidate.teamId === teamId);
+        if (own.length > 1) {
+          return { ok: false, state: "ambiguous", teamId, status: row?.status ?? "free", modules: [], reason: "More than one Square subscription has this team's exact order evidence. No team was changed.", subscriptionId: null, attemptId: attempt?.id ?? null };
+        }
+        if (own.length === 1) {
+          sub = own[0]!.candidate;
+          orderId = own[0]!.orderId ?? orderId;
+          verifiedSubscriptionOrderId = own[0]!.orderId;
+        } else {
+          const unassigned = evidenced.filter((candidate) => !candidate.teamId).map((candidate) => candidate.candidate);
+          const choice = chooseRestorableSubscription(unassigned, variation);
+          if (choice.state === "ambiguous") {
+            return { ok: false, state: "ambiguous", teamId, status: row?.status ?? "free", modules: [], reason: "More than one unverified Square subscription matches this customer and plan. No team was changed.", subscriptionId: null, attemptId: attempt?.id ?? null };
+          }
+          sub = choice.subscription;
+        }
+      }
     }
+
     if (!sub) {
       return {
         ok: false,
         state: "pending",
         teamId,
-        status: row.status ?? "free",
+        status: row?.status ?? "free",
         modules: [],
-        reason: "Square has not reported a paid subscription for this checkout yet. No new checkout was created.",
+        reason: verifiedUnpaid
+          ? "Square confirms this checkout has no payment. Its existing link can be reused safely."
+          : "Square has not reported a verified paid subscription for this checkout yet. No new checkout was created.",
         subscriptionId: null,
+        verifiedUnpaid,
+        attemptId: attempt?.id ?? null,
       };
     }
 
     let invoiceStatus: string | null = null;
-    let orderId: string | null = null;
     const invoiceId = sub.invoice_ids?.[sub.invoice_ids.length - 1];
-    if (invoiceId) {
+    if (invoiceId && !verifiedSubscriptionOrderId) {
       const invoice = await square.getInvoice(invoiceId).catch(() => null);
       invoiceStatus = invoice?.status ?? null;
-      orderId = invoice?.order_id ?? null;
+      verifiedSubscriptionOrderId = invoice?.order_id ?? null;
     }
     const result = await reconcileVerifiedSubscription(db, sub, {
       eventId: `restore-${teamId}`,
       eventType: "membership.restore",
       expectedTeamId: teamId,
-      orderHint: orderId,
+      orderHint: verifiedSubscriptionOrderId,
       diagnostic: { invoiceId: invoiceId ?? null, invoiceStatus, recoveredBy: "coach" },
     });
-    return result;
+    return { ...result, attemptId: attempt?.id ?? null, verifiedUnpaid };
   } catch (e) {
     const reason = messageOf(e);
-    await db.from("team_billing").update({ last_webhook_at: new Date().toISOString(), last_webhook_error: reason }).eq("team_id", teamId);
-    return { ok: false, state: reason.startsWith("Ambiguous") ? "ambiguous" : "error", teamId, status: row.status ?? "free", modules: [], reason, subscriptionId: null };
+    const { error: logError } = await db.from("team_billing").update({ last_webhook_at: new Date().toISOString(), last_webhook_error: reason }).eq("team_id", teamId);
+    if (logError) console.error("Could not record Square recovery error", logError.message);
+    return { ok: false, state: reason.startsWith("Ambiguous") ? "ambiguous" : "error", teamId, status: row?.status ?? "free", modules: [], reason, subscriptionId: null, attemptId: attempt?.id ?? null };
   }
 }
