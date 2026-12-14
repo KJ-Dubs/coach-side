@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { AppShell } from "@/components/AppShell";
+import { TeamSelect } from "@/components/stats/TeamSelect";
 import { StatsTabs } from "@/components/StatsTabs";
 import { resolveRole, useAccess } from "@/lib/access";
 import { BubbleButton, EmptyState, Label, Panel, Pill, StatTile } from "@/components/Bubbles";
@@ -22,7 +23,6 @@ import {
   groupByGame,
   playerGameLine,
   lineupStats,
-  seasonsOf,
   sumPlayerLines,
 } from "@/lib/stats";
 
@@ -72,10 +72,11 @@ function PlayerStatsPage() {
       replace: true,
     });
 
-  const seasons = seasonsOf(teams.data ?? []);
   const season = search.season ?? "ALL";
-  const teamsInSeason = (teams.data ?? []).filter((t) => season === "ALL" || t.season === season);
-  const teamId = search.team && teamsInSeason.some((t) => t.id === search.team) ? search.team : teamsInSeason[0]?.id;
+  const allTeams = teams.data ?? [];
+  // Season param only seeds the default; the dropdown always lists every authorized team.
+  const teamsInSeason = allTeams.filter((t) => season === "ALL" || t.season === season);
+  const teamId = search.team && allTeams.some((t) => t.id === search.team) ? search.team : (teamsInSeason[0] ?? allTeams[0])?.id;
 
   useEffect(() => {
     if (!search.team && teamId) setSearch({ team: teamId });
@@ -164,39 +165,7 @@ function PlayerStatsPage() {
       <StatsTabs />
       <Panel className="mb-3 flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Label>Team</Label>
-          {teamsInSeason.map((t) => (
-            <BubbleButton
-              key={t.id}
-              size="sm"
-              tone={t.id === teamId ? "grape" : "neutral"}
-              onClick={() => setSearch({ team: t.id, player: undefined })}
-            >
-              {t.name}
-            </BubbleButton>
-          ))}
-          {seasons.length > 1 ? (
-            <>
-              <Label className="ml-2">Season</Label>
-              <BubbleButton
-                size="sm"
-                tone={season === "ALL" ? "flame" : "neutral"}
-                onClick={() => setSearch({ season: undefined })}
-              >
-                All
-              </BubbleButton>
-              {seasons.map((s) => (
-                <BubbleButton
-                  key={s}
-                  size="sm"
-                  tone={season === s ? "flame" : "neutral"}
-                  onClick={() => setSearch({ season: s })}
-                >
-                  {s}
-                </BubbleButton>
-              ))}
-            </>
-          ) : null}
+          <TeamSelect teams={allTeams} value={teamId} onChange={(id) => setSearch({ team: id, player: undefined, season: undefined })} loading={teams.isLoading} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Label>Player</Label>
@@ -218,7 +187,7 @@ function PlayerStatsPage() {
           {isCoach ? (
             <Link to="/roster">
               <BubbleButton size="sm" tone="flame">
-                {teamsInSeason.length ? "Manage Players" : "+ Add Team"}
+                {allTeams.length ? "Manage Players" : "+ Add Team"}
               </BubbleButton>
             </Link>
           ) : null}

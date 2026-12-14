@@ -9,6 +9,8 @@ import { fetchPlayers, fetchSeasonBundle } from "@/lib/data";
 import { eligibleGames } from "@/lib/gameLifecycle";
 import { aggregateTeam, fmtPct, fmtPer, fmtSplit, gameResult, gameScore, groupByGame, seasonsOf } from "@/lib/stats";
 import { useCurrentTeam } from "@/lib/teamContext";
+import { seasonSwitch } from "@/lib/statsTeamSelect";
+import { TeamSelect } from "@/components/stats/TeamSelect";
 
 export const Route = createFileRoute("/_authenticated/stats/")({
   staticData: { sitemap: false },
@@ -34,7 +36,7 @@ function StatsOverview() {
   const [scope, setScope] = useState<"team" | "player">("team");
   const [playerId, setPlayerId] = useState("");
   const season = team?.season ?? "";
-  const teamsInSeason = teams.filter((candidate) => candidate.season === season);
+  const [seasonChoice, setSeasonChoice] = useState<{ season: string; teams: typeof teams } | null>(null);
 
   const bundle = useQuery({
     queryKey: ["season-bundle", "shooting-overview", teamId],
@@ -47,7 +49,7 @@ function StatsOverview() {
     enabled: !!teamId,
   });
 
-  useEffect(() => setPlayerId(""), [teamId]);
+  useEffect(() => { setPlayerId(""); setSeasonChoice(null); }, [teamId]);
 
   const officialGames = useMemo(
     () => eligibleGames(bundle.data?.games ?? []).filter((game) => game.team_id === teamId),
@@ -87,8 +89,10 @@ function StatsOverview() {
     : `Shooting Efficiency · ${selectedPlayer ? `#${selectedPlayer.jersey} ${selectedPlayer.name}` : "Choose a player"}`;
 
   const chooseSeason = (nextSeason: string) => {
-    const nextTeam = teams.find((candidate) => candidate.season === nextSeason);
-    if (nextTeam) setTeam(nextTeam.id);
+    const result = seasonSwitch(teams, team, nextSeason);
+    if ("teamId" in result) { setSeasonChoice(null); setTeam(result.teamId); }
+    else if (result.choices.length === 1 && !team) setTeam(result.choices[0]!.id);
+    else setSeasonChoice({ season: nextSeason, teams: result.choices });
   };
 
   return (
@@ -96,17 +100,7 @@ function StatsOverview() {
       <StatsTabs />
 
       <Panel className="mb-3 flex flex-wrap items-center gap-2">
-        <Label>Team</Label>
-        {teamsInSeason.map((candidate) => (
-          <BubbleButton
-            key={candidate.id}
-            size="sm"
-            tone={candidate.id === teamId ? "grape" : "neutral"}
-            onClick={() => setTeam(candidate.id)}
-          >
-            {candidate.name} · {candidate.season}
-          </BubbleButton>
-        ))}
+        <TeamSelect teams={teams} value={teamId} onChange={setTeam} loading={teamsLoading} />
         {seasonsOf(teams).length > 1 ? <Label className="sm:ml-2">Season</Label> : null}
         {seasonsOf(teams).map((seasonLabel) => (
           <BubbleButton
@@ -119,6 +113,15 @@ function StatsOverview() {
           </BubbleButton>
         ))}
         {teamsLoading ? <Pill tone="muted">Loading teams…</Pill> : null}
+        {seasonChoice ? (
+          <div className="flex w-full flex-wrap items-center gap-2 rounded-2xl border border-border bg-surface-2/60 p-2" data-testid="season-team-choices">
+            <Pill tone="muted">{seasonChoice.teams.length ? `Choose a ${seasonChoice.season} team` : `No teams in ${seasonChoice.season}`}</Pill>
+            {seasonChoice.teams.map((candidate) => (
+              <BubbleButton key={candidate.id} size="sm" tone="neutral" onClick={() => setTeam(candidate.id)}>{candidate.name} · {candidate.season}</BubbleButton>
+            ))}
+            <BubbleButton size="sm" tone="neutral" onClick={() => setSeasonChoice(null)}>Cancel</BubbleButton>
+          </div>
+        ) : null}
       </Panel>
 
       {!team && !teamsLoading ? (
