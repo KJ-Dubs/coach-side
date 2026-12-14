@@ -1,12 +1,12 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { BubbleButton, Label, Panel, Pill, StatTile } from "@/components/Bubbles";
 import { computeCoverage } from "@/lib/gameConfig";
 import { eligibleGames, gameType } from "@/lib/gameLifecycle";
 import { PORTRAIT_COURT, portraitToSvg, SHOOTING_ZONE_GEOMETRY, type CourtPoint } from "@/lib/shootingGeometry";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatShootingValue, shootingHeatBand, TS_CONVENTIONS, type ShootingMetricKey } from "@/lib/shootingMetrics";
-import { isFieldGoal, isOppEvent } from "@/lib/stats";
-import { buildShootingAnalytics, rankShootingZones, storedToPortrait, validStoredCoordinate, type ShootingAnalytics, type ShootingZoneId } from "@/lib/shootingZones";
+import { isFieldGoal } from "@/lib/stats";
+import { buildShootingAnalytics, rankShootingZones, shootingEventsForScope, storedToPortrait, validStoredCoordinate, type ShootingAnalytics, type ShootingZoneId } from "@/lib/shootingZones";
 import type { Game, GameEvent, Player } from "@/lib/types";
 
 const C = PORTRAIT_COURT;
@@ -45,14 +45,19 @@ export function ShootingHeatmap({
   games,
   events,
   players = [],
+  selectedPlayerIds,
   defaultGameId,
   title = "Shooting zones",
+  scopeControls,
 }: {
   games: Game[];
   events: GameEvent[];
   players?: Player[];
+  /** Controlled scope: null = whole team, IDs = only those players, [] = none. */
+  selectedPlayerIds?: readonly string[] | null;
   defaultGameId?: string;
   title?: string;
+  scopeControls?: ReactNode;
 }) {
   const singleGame = defaultGameId !== undefined;
   const [range, setRange] = useState<"season" | "last5" | "game">(singleGame ? "game" : "season");
@@ -67,14 +72,29 @@ export function ShootingHeatmap({
   const chartId = useId();
 
   const finalGames = useMemo(() => games.filter((game) => game.status === "final" && !game.trashed_at), [games]);
+  const selectableGames = useMemo(
+    () => singleGame ? finalGames : eligibleGames(finalGames, { includeScrimmages }),
+    [finalGames, singleGame, includeScrimmages],
+  );
   const selectedGames = useMemo(() => {
-    if (singleGame || range === "game") return finalGames.filter((game) => game.id === (defaultGameId ?? gameId));
-    const eligible = eligibleGames(finalGames, { includeScrimmages })
+    if (singleGame || range === "game") return selectableGames.filter((game) => game.id === (defaultGameId ?? gameId));
+    const eligible = [...selectableGames]
       .sort((a, b) => a.game_date.localeCompare(b.game_date) || a.id.localeCompare(b.id));
     return range === "last5" ? eligible.slice(-5) : eligible;
-  }, [finalGames, singleGame, defaultGameId, range, gameId, includeScrimmages]);
+  }, [selectableGames, singleGame, defaultGameId, range, gameId]);
   const selectedIds = useMemo(() => new Set(selectedGames.map((game) => game.id)), [selectedGames]);
-  const scopedEvents = useMemo(() => events.filter((event) => selectedIds.has(event.game_id) && !isOppEvent(event) && (singleGame || playerId === "ALL" || event.player_id === playerId)), [events, selectedIds, singleGame, playerId]);
+  const scopedEvents = useMemo(() => shootingEventsForScope(
+    events,
+    selectedIds,
+    singleGame ? null : selectedPlayerIds === undefined ? (playerId === "ALL" ? null : [playerId]) : selectedPlayerIds,
+  ), [events, selectedIds, singleGame, playerId, selectedPlayerIds]);
+
+  useEffect(() => {
+    setGameId((current) => selectableGames.some((game) => game.id === current) ? current : defaultGameId ?? selectableGames[0]?.id ?? "");
+  }, [selectableGames, defaultGameId]);
+  useEffect(() => {
+    if (selectedPlayerIds === undefined && playerId !== "ALL" && !players.some((player) => player.id === playerId)) setPlayerId("ALL");
+  }, [players, playerId, selectedPlayerIds]);
   const analytics = useMemo(() => buildShootingAnalytics(scopedEvents, TS_CONVENTIONS.high_school), [scopedEvents]);
   const rankings = useMemo(() => rankShootingZones(analytics, metric, minimumAttempts), [analytics, metric, minimumAttempts]);
   const selected = selectedZone ? analytics.zones.find((zone) => zone.zone === selectedZone) ?? null : null;
@@ -91,14 +111,16 @@ export function ShootingHeatmap({
         <Label>{title}</Label>
         <Pill tone="muted">{selectedGames.length} {singleGame ? "current game" : "games"}</Pill>
         {singleGame && selectedGames[0] && gameType(selectedGames[0]) !== "official" ? <Pill tone="flame">{gameType(selectedGames[0])} · individual review</Pill> : null}
-        {!singleGame && includeScrimmages && range !== "game" ? <Pill tone="flame">Finalized scrimmages included</Pill> : null}
+        {!singleGame && includeScrimmages ? <Pill tone="flame">Finalized scrimmages included</Pill> : null}
       </div>
+
+      {scopeControls}
 
       {!singleGame ? <div className="flex flex-wrap gap-1.5">
         {([["season", "Season"], ["last5", "Last 5"], ["game", "Single game"]] as const).map(([key, label]) => <BubbleButton key={key} size="sm" tone={range === key ? "grape" : "neutral"} onClick={() => setRange(key)}>{label}</BubbleButton>)}
-        {range === "game" ? <select aria-label="Heatmap game" className="min-h-11 rounded-full border border-input bg-surface-2 px-3 text-sm font-bold" value={gameId} onChange={(event) => setGameId(event.target.value)}>{finalGames.map((game) => <option key={game.id} value={game.id}>{game.game_date} · {game.opponent} · {gameType(game)}</option>)}</select> : null}
-        {players.length ? <select aria-label="Heatmap player" className="min-h-11 rounded-full border border-input bg-surface-2 px-3 text-sm font-bold" value={playerId} onChange={(event) => setPlayerId(event.target.value)}><option value="ALL">Whole team</option>{players.map((player) => <option key={player.id} value={player.id}>#{player.jersey} · {player.name}</option>)}</select> : null}
-        {range !== "game" ? <BubbleButton size="sm" tone={includeScrimmages ? "flame" : "neutral"} onClick={() => setIncludeScrimmages((value) => !value)}>{includeScrimmages ? "Scrimmages on" : "Scrimmages off"}</BubbleButton> : null}
+        {range === "game" ? <select aria-label="Heatmap game" className="min-h-11 max-w-full rounded-full border border-input bg-surface-2 px-3 text-sm font-bold" value={gameId} onChange={(event) => setGameId(event.target.value)}>{selectableGames.map((game) => <option key={game.id} value={game.id}>{game.game_date} · {game.opponent} · {gameType(game)}</option>)}</select> : null}
+        {selectedPlayerIds === undefined && players.length ? <select aria-label="Heatmap player" className="min-h-11 rounded-full border border-input bg-surface-2 px-3 text-sm font-bold" value={playerId} onChange={(event) => setPlayerId(event.target.value)}><option value="ALL">Whole team</option>{players.map((player) => <option key={player.id} value={player.id}>#{player.jersey} · {player.name}</option>)}</select> : null}
+        <BubbleButton size="sm" tone={includeScrimmages ? "flame" : "neutral"} onClick={() => setIncludeScrimmages((value) => !value)}>{includeScrimmages ? "Scrimmages on" : "Scrimmages off"}</BubbleButton>
       </div> : null}
 
       <div className="flex flex-wrap items-center gap-1.5">

@@ -321,7 +321,7 @@ function PlayerStatsPage() {
             </div>
             <ShotChart events={playerEvents} />
           </Panel>
-          <ShootingHeatmap games={teamGames} events={teamEvents} players={teamPlayers.filter((p) => selectedIds.includes(p.id))} title="Selected players shooting efficiency" />
+          <ShootingHeatmap games={teamGames} events={teamEvents} selectedPlayerIds={selectedIds} title={`Selected group shooting efficiency · ${selectedIds.length} players`} />
         </div>
       ) : (
 
@@ -406,7 +406,7 @@ function PlayerStatsPage() {
             </div>
             <ShotChart events={playerEvents} />
           </Panel>
-          <ShootingHeatmap games={teamGames} events={teamEvents} players={[player]} title={`#${player.jersey} shooting efficiency`} />
+          <ShootingHeatmap games={teamGames} events={teamEvents} selectedPlayerIds={[player.id]} title={`#${player.jersey} ${player.name} shooting efficiency`} />
         </div>
       )}
     </AppShell>

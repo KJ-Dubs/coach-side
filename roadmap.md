@@ -30,6 +30,12 @@
 - [x] Front paint y≥12ft, left/right paint around rim, merged zone outlines
 - [x] High-contrast shot markers; tests and 375/390/1280 browser checks
 
+# Stats Overview Shooting Analytics (Dec 14)
+- [x] Add the shared 17-zone Shooting Efficiency panel with team/season/player and date scopes
+- [x] Make player and multi-player heatmaps explicitly scoped, with no whole-team fallback
+- [x] Keep headline records official-only and scrimmages optional for shooting analytics only
+- [x] Run scoped regression tests, full tests/typecheck/build and browser verification; commit without publishing
+
 # Canonical 17-Zone Heatmap Replacement
 
 - [x] Audit actual GameDay court geometry, stored near/far coordinates, and report comparison context

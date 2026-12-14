@@ -1,11 +1,13 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { BubbleButton, EmptyState, Label, Note, Panel, Pill, StatTile } from "@/components/Bubbles";
+import { ShootingHeatmap } from "@/components/game/ShootingHeatmap";
 import { StatsTabs } from "@/components/StatsTabs";
-import { fetchSeasonBundle } from "@/lib/data";
-import { aggregateTeam, fmtPct, fmtPer, fmtSplit, gameResult, gameScore, groupByGame } from "@/lib/stats";
+import { fetchPlayers, fetchSeasonBundle } from "@/lib/data";
+import { eligibleGames } from "@/lib/gameLifecycle";
+import { aggregateTeam, fmtPct, fmtPer, fmtSplit, gameResult, gameScore, groupByGame, seasonsOf } from "@/lib/stats";
 import { useCurrentTeam } from "@/lib/teamContext";
 
 export const Route = createFileRoute("/_authenticated/stats/")({
@@ -28,116 +30,187 @@ export const Route = createFileRoute("/_authenticated/stats/")({
 });
 
 function StatsOverview() {
-  const { team, teams, teamId, setTeam } = useCurrentTeam();
+  const { team, teams, teamId, setTeam, loading: teamsLoading } = useCurrentTeam();
+  const [scope, setScope] = useState<"team" | "player">("team");
+  const [playerId, setPlayerId] = useState("");
+  const season = team?.season ?? "";
+  const teamsInSeason = teams.filter((candidate) => candidate.season === season);
+
   const bundle = useQuery({
-    queryKey: ["season-bundle", "final"],
-    queryFn: () => fetchSeasonBundle({ finalOnly: true }),
+    queryKey: ["season-bundle", "shooting-overview", teamId],
+    queryFn: () => fetchSeasonBundle({ teamId: teamId!, includeScrimmages: true }),
+    enabled: !!teamId,
+  });
+  const roster = useQuery({
+    queryKey: ["players", teamId],
+    queryFn: () => fetchPlayers(teamId!),
+    enabled: !!teamId,
   });
 
-  const games = useMemo(
-    () => (bundle.data?.games ?? []).filter((g) => !teamId || g.team_id === teamId),
+  useEffect(() => setPlayerId(""), [teamId]);
+
+  const officialGames = useMemo(
+    () => eligibleGames(bundle.data?.games ?? []).filter((game) => game.team_id === teamId),
     [bundle.data, teamId],
   );
-  const events = useMemo(() => {
-    const ids = new Set(games.map((g) => g.id));
-    return (bundle.data?.events ?? []).filter((e) => ids.has(e.game_id));
-  }, [bundle.data, games]);
+  const shootingGames = useMemo(
+    () => eligibleGames(bundle.data?.games ?? [], { includeScrimmages: true }).filter((game) => game.team_id === teamId),
+    [bundle.data, teamId],
+  );
+  const officialIds = useMemo(() => new Set(officialGames.map((game) => game.id)), [officialGames]);
+  const shootingIds = useMemo(() => new Set(shootingGames.map((game) => game.id)), [shootingGames]);
+  const events = useMemo(
+    () => (bundle.data?.events ?? []).filter((event) => officialIds.has(event.game_id)),
+    [bundle.data, officialIds],
+  );
+  const shootingEvents = useMemo(
+    () => (bundle.data?.events ?? []).filter((event) => shootingIds.has(event.game_id)),
+    [bundle.data, shootingIds],
+  );
 
-  const line = aggregateTeam(games, events);
+  const line = aggregateTeam(officialGames, events);
   const byGame = groupByGame(events);
-  const record = games.reduce(
-    (acc, g) => {
-      const r = gameResult(g, byGame.get(g.id) ?? []);
-      if (r === "W") acc.w += 1;
-      else if (r === "L") acc.l += 1;
+  const record = officialGames.reduce(
+    (acc, game) => {
+      const result = gameResult(game, byGame.get(game.id) ?? []);
+      if (result === "W") acc.w += 1;
+      else if (result === "L") acc.l += 1;
       return acc;
     },
     { w: 0, l: 0 },
   );
-  const recent = [...games].slice(0, 5);
+  const recent = [...officialGames].sort((a, b) => b.game_date.localeCompare(a.game_date)).slice(0, 5);
+  const selectedPlayer = roster.data?.find((player) => player.id === playerId) ?? null;
+  const selectedPlayerIds = useMemo(() => scope === "team" ? null : playerId ? [playerId] : [], [scope, playerId]);
+  const shootingTitle = scope === "team"
+    ? `Shooting Efficiency · ${team?.name ?? "Team"}`
+    : `Shooting Efficiency · ${selectedPlayer ? `#${selectedPlayer.jersey} ${selectedPlayer.name}` : "Choose a player"}`;
+
+  const chooseSeason = (nextSeason: string) => {
+    const nextTeam = teams.find((candidate) => candidate.season === nextSeason);
+    if (nextTeam) setTeam(nextTeam.id);
+  };
 
   return (
     <AppShell title="Team Stats" subtitle={team ? `${team.name} · ${team.season}` : "Season reporting"}>
       <StatsTabs />
 
-      {teams.length > 1 ? (
-        <Panel className="mb-3 flex flex-wrap items-center gap-2">
-          <Label>Team</Label>
-          {teams.map((t) => (
-            <BubbleButton
-              key={t.id}
-              size="sm"
-              tone={t.id === teamId ? "grape" : "neutral"}
-              onClick={() => setTeam(t.id)}
-            >
-              {t.name}
-            </BubbleButton>
-          ))}
-        </Panel>
-      ) : null}
-
-      <Panel className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <StatTile label="Record" value={`${record.w}-${record.l}`} tone="grape" />
-        <StatTile label="Games" value={games.length} />
-        <StatTile label="Points / game" value={fmtPer(line.pts, games.length)} tone="flame" />
-        <StatTile label="FG" value={fmtSplit(line.fg)} hint={fmtPct(line.fg)} />
+      <Panel className="mb-3 flex flex-wrap items-center gap-2">
+        <Label>Team</Label>
+        {teamsInSeason.map((candidate) => (
+          <BubbleButton
+            key={candidate.id}
+            size="sm"
+            tone={candidate.id === teamId ? "grape" : "neutral"}
+            onClick={() => setTeam(candidate.id)}
+          >
+            {candidate.name} · {candidate.season}
+          </BubbleButton>
+        ))}
+        {seasonsOf(teams).length > 1 ? <Label className="sm:ml-2">Season</Label> : null}
+        {seasonsOf(teams).map((seasonLabel) => (
+          <BubbleButton
+            key={seasonLabel}
+            size="sm"
+            tone={seasonLabel === season ? "flame" : "neutral"}
+            onClick={() => chooseSeason(seasonLabel)}
+          >
+            {seasonLabel}
+          </BubbleButton>
+        ))}
+        {teamsLoading ? <Pill tone="muted">Loading teams…</Pill> : null}
       </Panel>
 
-      <Panel className="mb-3 flex flex-col gap-2">
-        <Label>Recent games</Label>
-        {!recent.length ? (
-          <EmptyState>Finish a game to start building season reports</EmptyState>
-        ) : (
-          recent.map((g) => {
-            const evs = byGame.get(g.id) ?? [];
-            const s = gameScore(g, evs);
-            return (
-              <div
-                key={g.id}
-                className="flex flex-wrap items-center gap-2 rounded-2xl border border-border/70 bg-surface-2/70 p-2"
-              >
-                <Pill tone={gameResult(g, evs) === "W" ? "success" : "muted"}>
-                  {gameResult(g, evs) ?? "—"}
-                </Pill>
-                <span className="text-base font-black text-foreground">
-                  {g.home_away === "away" ? "@" : "vs"} {g.opponent}
-                </span>
-                <Pill tone="muted">
-                  {s.team}-{s.opp}
-                </Pill>
-                <Pill tone="muted">{new Date(g.game_date).toLocaleDateString()}</Pill>
-                <Link
-                  to="/review/$gameId"
-                  params={{ gameId: g.id }}
-                  className="ml-auto"
-                >
-                  <BubbleButton size="sm" tone="grape">
-                    Review
-                  </BubbleButton>
-                </Link>
-              </div>
-            );
-          })
-        )}
-      </Panel>
+      {!team && !teamsLoading ? (
+        <Panel><EmptyState>No team selected — choose an authorized team to see stats</EmptyState></Panel>
+      ) : (
+        <>
+          <Panel className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <StatTile label="Record" value={`${record.w}-${record.l}`} tone="grape" />
+            <StatTile label="Games" value={officialGames.length} />
+            <StatTile label="Points / game" value={fmtPer(line.pts, officialGames.length)} tone="flame" />
+            <StatTile label="FG" value={fmtSplit(line.fg)} hint={fmtPct(line.fg)} />
+          </Panel>
+
+          {bundle.isLoading ? (
+            <Panel className="mb-3"><EmptyState>Loading Shooting Efficiency…</EmptyState></Panel>
+          ) : bundle.isError ? (
+            <Panel className="mb-3"><EmptyState>Shooting stats could not be loaded. Try again.</EmptyState></Panel>
+          ) : teamId ? (
+            <ShootingHeatmap
+              key={teamId}
+              games={shootingGames}
+              events={shootingEvents}
+              selectedPlayerIds={selectedPlayerIds}
+              title={shootingTitle}
+              scopeControls={
+                <div className="flex flex-col gap-2 rounded-2xl border border-border bg-surface-2/60 p-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Label>Scope</Label>
+                    <BubbleButton size="sm" tone={scope === "team" ? "grape" : "neutral"} onClick={() => setScope("team")}>Whole team</BubbleButton>
+                    <BubbleButton size="sm" tone={scope === "player" ? "flame" : "neutral"} onClick={() => setScope("player")}>Player</BubbleButton>
+                    {scope === "player" ? (
+                      <select
+                        aria-label="Shooting player"
+                        className="min-h-11 max-w-full rounded-full border border-input bg-surface-2 px-3 text-sm font-bold"
+                        value={playerId}
+                        onChange={(event) => setPlayerId(event.target.value)}
+                      >
+                        <option value="">Choose a player</option>
+                        {(roster.data ?? []).map((player) => <option key={player.id} value={player.id}>#{player.jersey} · {player.name}</option>)}
+                      </select>
+                    ) : null}
+                    {roster.isLoading ? <Pill tone="muted">Loading roster…</Pill> : null}
+                    {roster.isError ? <Pill tone="danger">Roster unavailable</Pill> : null}
+                  </div>
+                  <Note>Full selected season by default. Record and recent games always use official games; the scrimmage toggle affects shooting analytics only.</Note>
+                  {scope === "player" && !playerId && !roster.isLoading ? <Pill tone="muted">Choose a player to see individual shooting</Pill> : null}
+                </div>
+              }
+            />
+          ) : null}
+
+          <Panel className="my-3 flex flex-col gap-2">
+            <Label>Recent games</Label>
+            {bundle.isLoading ? (
+              <EmptyState>Loading games…</EmptyState>
+            ) : !recent.length ? (
+              <EmptyState>Finish an official game to start building season reports</EmptyState>
+            ) : (
+              recent.map((game) => {
+                const gameEvents = byGame.get(game.id) ?? [];
+                const score = gameScore(game, gameEvents);
+                return (
+                  <div
+                    key={game.id}
+                    className="flex flex-wrap items-center gap-2 rounded-2xl border border-border/70 bg-surface-2/70 p-2"
+                  >
+                    <Pill tone={gameResult(game, gameEvents) === "W" ? "success" : "muted"}>
+                      {gameResult(game, gameEvents) ?? "—"}
+                    </Pill>
+                    <span className="text-base font-black text-foreground">
+                      {game.home_away === "away" ? "@" : "vs"} {game.opponent}
+                    </span>
+                    <Pill tone="muted">{score.team}-{score.opp}</Pill>
+                    <Pill tone="muted">{new Date(game.game_date).toLocaleDateString()}</Pill>
+                    <Link to="/review/$gameId" params={{ gameId: game.id }} className="ml-auto">
+                      <BubbleButton size="sm" tone="grape">Review</BubbleButton>
+                    </Link>
+                  </div>
+                );
+              })
+            )}
+          </Panel>
+        </>
+      )}
 
       <Panel className="flex flex-col items-center gap-3">
         <Note className="w-full text-left">Game history, player reporting and shot charts all live in these tabs.</Note>
-        <div className="flex flex-wrap justify-center gap-2"><Link to="/games">
-          <BubbleButton size="sm" tone="neutral">
-            All games
-          </BubbleButton>
-        </Link>
-        <Link to="/stats/players">
-          <BubbleButton size="sm" tone="neutral">
-            Player stats
-          </BubbleButton>
-        </Link>
-        <Link to="/stats/team">
-          <BubbleButton size="sm" tone="neutral">
-            Team stats
-          </BubbleButton>
-        </Link></div>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Link to="/games"><BubbleButton size="sm" tone="neutral">All games</BubbleButton></Link>
+          <Link to="/stats/players" search={{ team: teamId ?? undefined }}><BubbleButton size="sm" tone="neutral">Player stats</BubbleButton></Link>
+          <Link to="/stats/team" search={{ team: teamId ?? undefined }}><BubbleButton size="sm" tone="neutral">Team stats</BubbleButton></Link>
+        </div>
       </Panel>
     </AppShell>
   );

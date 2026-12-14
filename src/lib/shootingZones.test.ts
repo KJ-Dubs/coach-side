@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isThreePointZone, SHOOTING_ZONE_GEOMETRY } from "./shootingGeometry";
-import { buildShootingAnalytics, rankShootingZones, SHOOTING_ZONE_IDS, shootingZoneForPoint, storedToPortrait } from "./shootingZones";
+import { buildShootingAnalytics, rankShootingZones, SHOOTING_ZONE_IDS, shootingEventsForScope, shootingZoneForPoint, storedToPortrait } from "./shootingZones";
 import { shotValueOf } from "./stats";
 import type { GameEvent } from "./types";
 
@@ -11,6 +11,30 @@ const shot = (id: string, overrides: Partial<GameEvent> = {}): GameEvent => ({
   context: {}, created_at: "2026-12-14", ...overrides,
 });
 const storedAt = (point: { x: number; y: number }) => ({ x: point.y / 47, y: point.x / 50 });
+
+describe("shooting event scope", () => {
+  const scopedShots = [
+    shot("team-a-player-1", { game_id: "a-1", player_id: "a-shared-jersey" }),
+    shot("team-a-player-2", { game_id: "a-2", player_id: "a-2" }),
+    shot("team-b-same-jersey", { game_id: "b-1", player_id: "b-shared-jersey" }),
+    shot("opponent", { game_id: "a-1", player_id: null, event_type: "OPP_SCORE" }),
+  ];
+
+  it("uses the whole selected team only when player scope is null", () => {
+    expect(shootingEventsForScope(scopedShots, new Set(["a-1", "a-2"]), null).map((event) => event.id)).toEqual(["team-a-player-1", "team-a-player-2"]);
+    expect(shootingEventsForScope(scopedShots, new Set(["a-1", "a-2"]), [])).toEqual([]);
+  });
+
+  it("never falls back to team data for one player or a selected group", () => {
+    expect(shootingEventsForScope(scopedShots, new Set(["a-1", "a-2"]), ["a-shared-jersey"]).map((event) => event.id)).toEqual(["team-a-player-1"]);
+    expect(shootingEventsForScope(scopedShots, new Set(["a-1", "a-2"]), ["a-shared-jersey", "a-2"]).map((event) => event.id)).toEqual(["team-a-player-1", "team-a-player-2"]);
+  });
+
+  it("keeps identical jersey identities on another team out of scope", () => {
+    expect(shootingEventsForScope(scopedShots, new Set(["a-1", "a-2"]), ["a-shared-jersey"])).not.toContain(scopedShots[2]);
+    expect(shootingEventsForScope(scopedShots, new Set(["b-1"]), ["b-shared-jersey"]).map((event) => event.id)).toEqual(["team-b-same-jersey"]);
+  });
+});
 
 describe("17-zone shooting classification", () => {
   it("maps a known made/missed pair into every region and reconciles all totals", () => {

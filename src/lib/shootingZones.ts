@@ -8,7 +8,7 @@ import {
   type ShootingZoneId,
 } from "./shootingGeometry";
 import { addShootingTotals, DEFAULT_ZONE_RANK_MIN_ATTEMPTS, EMPTY_SHOOTING_TOTALS, isLowSample, shootingMetrics, TS_CONVENTIONS, type ShootingMetricKey, type ShootingMetrics, type ShootingTotals, type TrueShootingConfig } from "./shootingMetrics";
-import { isFieldGoal, isFreeThrow, shotValueOf } from "./stats";
+import { isFieldGoal, isFreeThrow, isOppEvent, shotValueOf } from "./stats";
 import type { GameEvent } from "./types";
 
 export { SHOOTING_ZONE_GEOMETRY, SHOOTING_ZONE_IDS, SHOOTING_ZONE_LABEL } from "./shootingGeometry";
@@ -27,6 +27,23 @@ export function storedToPortrait(x: number, y: number) {
 
 export function validStoredCoordinate(x: number | null, y: number | null): x is number {
   return x !== null && y !== null && Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 2 && y >= 0 && y <= 1;
+}
+
+/**
+ * Scope every shooting surface by stable event/game/player IDs. null means the
+ * whole selected team; an empty list deliberately selects no player events.
+ */
+export function shootingEventsForScope(
+  events: GameEvent[],
+  gameIds: ReadonlySet<string>,
+  playerIds: readonly string[] | null = null,
+): GameEvent[] {
+  const players = playerIds === null ? null : new Set(playerIds);
+  return events.filter((event) =>
+    gameIds.has(event.game_id)
+    && !isOppEvent(event)
+    && (players === null || (event.player_id !== null && players.has(event.player_id)))
+  );
 }
 
 /**
