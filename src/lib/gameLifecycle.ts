@@ -40,6 +40,11 @@ export function isPublicGameShareable(
   return isFinalized(game) && gameType(game) !== "test";
 }
 
+/** Live/resume/attendance surfaces keep real scrimmages but never test or Trash records. */
+export function isActiveGameRecord(game: Pick<Game, "game_type" | "trashed_at">): boolean {
+  return !game.trashed_at && gameType(game) !== "test";
+}
+
 export function eligibleGames<T extends Pick<Game, "status" | "game_type" | "trashed_at">>(
   games: T[],
   options: GameEligibilityOptions = {},

@@ -30,6 +30,7 @@ import {
   type TrackingConfig,
 } from "@/lib/gameConfig";
 import { hasModule, useEntitlement } from "@/lib/entitlements";
+import { isActiveGameRecord } from "@/lib/gameLifecycle";
 import { GameDayLockTag, GameDayUpgradeInline } from "@/components/billing/GameDayUpgrade";
 import { cn } from "@/lib/utils";
 
@@ -130,7 +131,7 @@ function NewGamePage() {
   // An unfinished game must be resumed, never silently duplicated.
   const games = useQuery({ queryKey: ["games"], queryFn: fetchGames });
   const liveGames = useMemo(
-    () => (games.data ?? []).filter((g) => g.status !== "final"),
+    () => (games.data ?? []).filter((g) => g.status !== "final" && isActiveGameRecord(g)),
     [games.data],
   );
   const liveForTeam = useMemo(

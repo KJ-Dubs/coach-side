@@ -8,6 +8,7 @@ import type {
   Team,
   TeamEvent,
 } from "./types";
+import { eligibleGames } from "./gameLifecycle";
 
 const tokenSchema = z.object({ token: z.string().min(6).max(64) });
 
@@ -65,7 +66,8 @@ export const getLockerBundle = createServerFn({ method: "GET" })
         .order("starts_at", { ascending: true }),
     ]);
 
-    const gameIds = (games.data ?? []).map((g) => g.id);
+    const officialGames = eligibleGames((games.data ?? []) as unknown as Game[]);
+    const gameIds = officialGames.map((g) => g.id);
 
     const [events, subs] = await Promise.all([
       gameIds.length
@@ -82,6 +84,8 @@ export const getLockerBundle = createServerFn({ method: "GET" })
       .select("*")
       .eq("team_id", team.id)
       .neq("status", "final")
+      .is("trashed_at", null)
+      .neq("game_type", "test")
       .order("game_date", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(1)
@@ -133,7 +137,7 @@ export const getLockerBundle = createServerFn({ method: "GET" })
       },
       logoUrl,
       players: (players.data ?? []) as unknown as Player[],
-      games: (games.data ?? []) as unknown as Game[],
+      games: officialGames,
       events: (events.data ?? []) as unknown as GameEvent[],
       subs: (subs.data ?? []) as unknown as Substitution[],
       schedule: (schedule.data ?? []) as unknown as TeamEvent[],

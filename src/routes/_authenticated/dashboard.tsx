@@ -5,6 +5,7 @@ import { KeyRound } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { BubbleButton, EmptyState, InfoList, InfoPanel, Label, Panel, PrimaryCTA } from "@/components/Bubbles";
 import { fetchTeamEvents, fetchGames, logoSignedUrl } from "@/lib/data";
+import { isActiveGameRecord } from "@/lib/gameLifecycle";
 import { useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { fetchMyMemberships, isCoachRole } from "@/lib/locker";
@@ -201,7 +202,7 @@ function Dashboard() {
     enabled: !!team?.logo_url,
   });
 
-  const live = (games.data ?? []).filter((g) => g.status !== "final" && g.team_id === teamId);
+  const live = (games.data ?? []).filter((g) => g.status !== "final" && g.team_id === teamId && isActiveGameRecord(g));
   const greeting = me.profile?.full_name?.split(" ")[0] || "Coach";
 
   return (

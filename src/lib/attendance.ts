@@ -58,6 +58,8 @@ export async function fetchAttendanceOverview(teamIds: string[], now = Date.now(
       .select("id, team_id, opponent, status, created_at, ended_at")
       .in("team_id", teamIds)
       .eq("status", "final")
+      .is("trashed_at", null)
+      .neq("game_type", "test")
       .gte("created_at", since),
   ]);
   if (ev.error) throw ev.error;

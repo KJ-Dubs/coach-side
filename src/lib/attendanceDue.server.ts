@@ -82,6 +82,8 @@ export async function runAttendanceDue(opts: { userId?: string; now?: number } =
       .select("id, team_id, opponent, status, created_at, ended_at")
       .in("team_id", teamIds)
       .eq("status", "final")
+      .is("trashed_at", null)
+      .neq("game_type", "test")
       .gte("created_at", since),
   ]);
   const events = (ev.data ?? []) as Parameters<typeof buildAttendanceQueue>[0]["events"];

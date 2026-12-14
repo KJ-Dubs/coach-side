@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   eligibleGames,
   gameLifecycle,
+  isActiveGameRecord,
   isAnalyticsEligible,
   isPublicGameShareable,
   normalizeGameType,
@@ -67,6 +68,13 @@ describe("game analytics eligibility", () => {
     expect(gameLifecycle(live)).toBe("trashed");
     live.trashed_at = null;
     expect(gameLifecycle(live)).toBe("live");
+  });
+
+  it("keeps live scrimmages visible while hiding test and Trash records", () => {
+    expect(isActiveGameRecord(game({ status: "live" }))).toBe(true);
+    expect(isActiveGameRecord(game({ status: "live", game_type: "scrimmage" }))).toBe(true);
+    expect(isActiveGameRecord(game({ status: "live", game_type: "test" }))).toBe(false);
+    expect(isActiveGameRecord(game({ status: "live", trashed_at: "2026-12-14" }))).toBe(false);
   });
 
   it("never publicly shares test or trashed games", () => {

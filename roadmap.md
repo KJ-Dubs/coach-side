@@ -16,11 +16,18 @@
 
 # GameDay Lifecycle and Shooting Analytics
 
-- [ ] Add additive game type/trash lifecycle storage, authorization, sharing and offline safeguards
-- [ ] Add shared eligibility rules and apply them to coach, public, export and AI aggregates
-- [ ] Add lifecycle actions and isolated local Test Mode to GameDay
-- [ ] Add shared shooting formulas, 17-zone coordinate mapping and coverage-aware tests
-- [ ] Add responsive team/player zone heatmaps, filters, rankings and report integrations
-- [ ] Extend deterministic AI shooting analytics with eligibility and entitlement checks
-- [ ] Run focused/full tests, typecheck, build and responsive browser verification
-- [ ] Commit all completed changes without publishing; document any remaining limitations
+- [x] Add additive game type/trash lifecycle storage, authorization, sharing and offline safeguards
+- [x] Add shared eligibility rules and apply them to coach, public, export and AI aggregates
+- [x] Add lifecycle actions and isolated local Test Mode to GameDay
+- [x] Add shared shooting formulas, 17-zone coordinate mapping and coverage-aware tests
+- [x] Add responsive team/player zone heatmaps, filters, rankings and report integrations
+- [x] Extend deterministic AI shooting analytics with eligibility and entitlement checks
+- [x] Run focused/full tests, typecheck, build and responsive browser verification
+- [x] Commit all completed changes without publishing; document any remaining limitations
+
+## Remaining follow-ups
+
+- [ ] Add advanced shooting metrics and zone details to the existing legacy PDF layout
+- [ ] Extend zone panels to Locker Room and additional profile surfaces; public season currently uses advanced trend metrics rather than a zone heatmap
+- [ ] Run optional live RLS integration tests when test database credentials are available (16 tests currently skip)
+- [ ] Repeat visual checks on a populated real report/native device; automated browser verification used a temporary test user and local Test Mode only
