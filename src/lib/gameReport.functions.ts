@@ -11,6 +11,7 @@ export type PublicGameReport = {
   players: Player[];
   events: GameEvent[];
   includeSeasonStats?: boolean;
+  includeScrimmages?: boolean;
 };
 
 /** Token-scoped public read of a shared final game; always live from the event ledger. */
@@ -59,7 +60,7 @@ export const getPublicGameSeason = createServerFn({ method: "GET" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: raw, error } = await supabaseAdmin.rpc("game_report_season_source", { _token: data.token });
     if (error || !raw) return null;
-    const rows = publicSeasonProjection(raw as unknown as SeasonSource);
+    const rows = publicSeasonProjection(raw as unknown as SeasonSource, { includeScrimmages: (verified as unknown as PublicGameReport).includeScrimmages === true });
     // Recheck after aggregation so revocation/disable during the read fails closed too.
     const { data: access, error: denied } = await supabaseAdmin.rpc("public_game_report_access", { _token: data.token });
     if (denied || !(access as unknown as PublicGameReport | null)?.includeSeasonStats) return null;

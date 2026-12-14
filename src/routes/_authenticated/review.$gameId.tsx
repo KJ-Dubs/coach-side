@@ -9,6 +9,7 @@ import { Court, toLocal, type CourtZoom } from "@/components/court/Court";
 import { fetchEvents, fetchGame, fetchPlayers, fetchSubs } from "@/lib/data";
 import { cacheGet, cacheSet, pendingOps } from "@/lib/offline";
 import { fmtSplit, gameResult, opponentLine, scoreFromEvents } from "@/lib/stats";
+import { reconcileGameEvents } from "@/lib/eventReconciliation";
 import { formatClock, ZONE_LABEL, type Zone } from "@/lib/court";
 import { statColor } from "@/lib/statColors";
 import { buildGamePdf, boxRow } from "@/lib/pdf";
@@ -18,7 +19,10 @@ import { PostGameEditor } from "@/components/game/PostGameEditor";
 import { TrackingCoverageCard } from "@/components/game/TrackingCoverage";
 import { COVERAGE_LABEL, STAT_CATEGORY_FOR, TRACKING_LABELS, computeCoverage } from "@/lib/gameConfig";
 import { ShareGameButton } from "@/components/game/ShareGameButton";
+import { GameLifecycleControls, GameTypeBadge } from "@/components/game/GameLifecycleControls";
+import { isAnalyticsEligible, isPublicGameShareable } from "@/lib/gameLifecycle";
 import { StatTrendSheet, formatStatReading } from "@/components/game/StatTrendSheet";
+import { ShootingHeatmap } from "@/components/game/ShootingHeatmap";
 import { STAT_METRICS, scopedEvents, shotLocationNotes, statReading, uniqueEvents, type StatMetric, type StatScope } from "@/lib/statTrends";
 import { ChartNoAxesCombined } from "lucide-react";
 
@@ -73,21 +77,16 @@ function ReviewPage() {
   const eventsQ = useQuery({
     queryKey: ["events", gameId],
     queryFn: async () => {
-      const queued = (await pendingOps())
-        .filter((o) => o.kind === "insert_event")
-        .map((o) => o.payload as GameEvent)
-        .filter((e) => e.game_id === gameId);
+      const ops = await pendingOps();
+      const cached = (await cacheGet<GameEvent[]>(`game-events-${gameId}`)) ?? [];
       try {
         const server = await fetchEvents(gameId);
-        // Events still waiting in the offline queue belong in the review too.
-        const byId = new Map<string, GameEvent>();
-        for (const e of [...server, ...queued]) byId.set(e.id, e);
-        const merged = [...byId.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+        const merged = reconcileGameEvents(server, cached, ops, gameId);
         void cacheSet(`game-events-${gameId}`, merged).catch(() => undefined);
         return merged;
       } catch (err) {
-        const cached = await cacheGet<GameEvent[]>(`game-events-${gameId}`);
-        if (cached?.length || queued.length) return uniqueEvents([...(cached ?? []), ...queued]);
+        const merged = reconcileGameEvents([], cached, ops, gameId, false);
+        if (merged.length) return merged;
         throw err;
       }
     },
@@ -187,7 +186,7 @@ function ReviewPage() {
     enabled: !!game.data,
   });
   const coach = canEdit.data === true;
-  const editMode = isFinal && coach && !!search.edit;
+  const editMode = isFinal && coach && !game.data?.trashed_at && !!search.edit;
   const setEditMode = (on: boolean) =>
     navigate({ to: "/review/$gameId", params: { gameId }, search: on ? { edit: true } : {}, replace: true });
 
@@ -257,14 +256,15 @@ function ReviewPage() {
             </BubbleButton>
           )}
       </Panel>
-      {isFinal && coach ? (
+      {game.data && coach ? <div className="mb-3"><GameLifecycleControls game={game.data} /></div> : null}
+      {isFinal && coach && !game.data?.trashed_at ? (
         <div className="mb-3 flex min-w-0 max-w-full flex-wrap items-center justify-center gap-2">
           {!editMode ? (
             <BubbleButton size="md" tone="flame" onClick={() => setEditMode(true)}>
               Edit Game Stats
             </BubbleButton>
           ) : null}
-          <ShareGameButton gameId={gameId} size="md" />
+          {game.data && isPublicGameShareable(game.data) ? <ShareGameButton gameId={gameId} size="md" /> : null}
         </div>
       ) : null}
       {editMode && game.data ? (
@@ -287,7 +287,8 @@ function ReviewPage() {
         <Pill tone="muted">TO {oppCell("oppTurnovers", opp.to)}</Pill>
       </Panel>
       <Panel className="mb-3 flex min-w-0 max-w-full flex-wrap items-center gap-2">
-        <Pill tone={isFinal ? "grape" : "flame"}>{isFinal ? "FINAL — saved" : "In progress"}</Pill>
+        <Pill tone={isFinal ? "grape" : "flame"}>{game.data?.trashed_at ? "TRASHED — preserved" : isFinal ? "FINAL — saved" : "In progress"}</Pill>
+        {game.data ? <GameTypeBadge game={game.data} /> : null}
         {result ? (
           <Pill tone={result === "W" ? "success" : result === "L" ? "danger" : "muted"}>
             {result === "W" ? "WIN" : result === "L" ? "LOSS" : "TIE"}
@@ -302,8 +303,10 @@ function ReviewPage() {
             {game.data.quarter > game.data.periods ? <Pill tone="flame">Overtime</Pill> : null}
           </>
         ) : null}
-        {isFinal ? <Label>Counted in Team & Player Stats</Label> : null}
-        {!isFinal && game.data ? (
+        {game.data && isAnalyticsEligible(game.data) ? <Label>Counted in Official Team & Player Stats</Label> : null}
+        {game.data?.game_type === "scrimmage" ? <Label>Scrimmage · excluded unless included</Label> : null}
+        {game.data?.game_type === "test" ? <Label>Test · never counted or publicly shared</Label> : null}
+        {!isFinal && game.data && !game.data.trashed_at ? (
           <BubbleButton
             size="sm"
             tone="flame"
@@ -360,6 +363,7 @@ function ReviewPage() {
         ))}
       </Panel>
 
+      {game.data ? <ShootingHeatmap games={[game.data]} events={events} players={roster} defaultGameId={game.data.id} title="Game shooting zones" /> : null}
       {game.data && trendMetric ? <StatTrendSheet teamId={game.data.team_id} metric={trendMetric} scope={statScope}
         scopeLabel={opponentScope ? "Opponent · team-level" : playerFilter === "ALL" ? "Whole team" : `Player ${jersey(playerFilter)}`}
         currentGame={game.data} currentEvents={events} currentSubs={subsQ.data ?? []}

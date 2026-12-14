@@ -17,6 +17,8 @@ import {
 } from "@/lib/stats";
 import type { Game } from "@/lib/types";
 import { ShareGameButton } from "@/components/game/ShareGameButton";
+import { GameLifecycleControls, GameTypeBadge } from "@/components/game/GameLifecycleControls";
+import { eligibleGames, isPublicGameShareable } from "@/lib/gameLifecycle";
 
 export const Route = createFileRoute("/_authenticated/games/")({
   staticData: { sitemap: false },
@@ -44,6 +46,7 @@ function HistoryPage() {
   });
   const [teamFilter, setTeamFilter] = useState<string>("ALL");
   const [season, setSeason] = useState<string>("ALL");
+  const [includeScrimmages, setIncludeScrimmages] = useState(false);
 
   const teamName = (id: string) => teams.data?.find((t) => t.id === id)?.name ?? "Team";
   const seasons = seasonsOf(teams.data ?? []);
@@ -65,12 +68,15 @@ function HistoryPage() {
       ),
     [bundle.data, teamFilter, teamIdsInSeason],
   );
-  const finals = games.filter((g) => g.status === "final");
-  const live = games.filter((g) => g.status !== "final");
-  const finalIds = new Set(finals.map((g) => g.id));
-  const finalEvents = (bundle.data?.events ?? []).filter((e) => finalIds.has(e.game_id));
+  const activeGames = games.filter((g) => !g.trashed_at);
+  const trashedGames = games.filter((g) => !!g.trashed_at);
+  const finals = activeGames.filter((g) => g.status === "final");
+  const live = activeGames.filter((g) => g.status !== "final");
+  const countable = eligibleGames(finals, { includeScrimmages });
+  const countableIds = new Set(countable.map((g) => g.id));
+  const countableEvents = (bundle.data?.events ?? []).filter((e) => countableIds.has(e.game_id));
   const evByGame = groupByGame(bundle.data?.events ?? []);
-  const team = aggregateTeam(finals, finalEvents);
+  const team = aggregateTeam(countable, countableEvents);
 
   const sortedFinals = [...finals].sort(
     (a, b) => b.game_date.localeCompare(a.game_date) || (b.created_at ?? "").localeCompare(a.created_at ?? ""),
@@ -83,9 +89,10 @@ function HistoryPage() {
       title="Game History"
       subtitle="Saved games feed team and player stats automatically"
       actions={
-        <Link to="/games/new">
-          <BubbleButton tone="flame">+ Start Game</BubbleButton>
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link to="/games/test"><BubbleButton tone="neutral">Test Mode</BubbleButton></Link>
+          <Link to="/games/new"><BubbleButton tone="flame">+ Start Game</BubbleButton></Link>
+        </div>
       }
     >
       <StatsTabs />
@@ -137,7 +144,10 @@ function HistoryPage() {
       <Panel className="mb-3 flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Pill tone="grape">{label}</Pill>
-          <Pill tone="muted">{finals.length} saved games</Pill>
+          <Pill tone="muted">{countable.length} games in shown totals</Pill>
+          <BubbleButton size="sm" tone={includeScrimmages ? "flame" : "neutral"} onClick={() => setIncludeScrimmages((value) => !value)}>
+            {includeScrimmages ? "Scrimmages included" : "Official games only"}
+          </BubbleButton>
           {bundle.isLoading ? <Pill tone="muted">Loading…</Pill> : null}
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
@@ -175,6 +185,18 @@ function HistoryPage() {
           <GameCard key={g.id} game={g} teamName={teamName(g.team_id)} events={evByGame.get(g.id) ?? []} />
         ))}
       </div>
+
+      {trashedGames.length ? (
+        <Panel className="mt-3 flex flex-col gap-2 border-destructive/40">
+          <div className="flex flex-wrap items-center gap-2">
+            <Pill tone="danger">Trash · {trashedGames.length}</Pill>
+            <Label>Events and calendar links preserved · restore anytime</Label>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {trashedGames.map((g) => <GameCard key={g.id} game={g} teamName={teamName(g.team_id)} events={evByGame.get(g.id) ?? []} />)}
+          </div>
+        </Panel>
+      ) : null}
     </AppShell>
   );
 }
@@ -195,15 +217,17 @@ function GameCard({
   const coachQ = useQuery({
     queryKey: ["is-team-coach", g.team_id],
     queryFn: async () => (await supabase.rpc("is_team_coach", { _team: g.team_id })).data === true,
-    enabled: isFinal,
+    enabled: true,
     staleTime: 60_000,
   });
-  const canEditStats = coachQ.data === true;
+  const coach = coachQ.data === true;
+  const canEditStats = coach && !g.trashed_at;
   return (
     <Panel className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <Pill tone="grape">{teamName}</Pill>
         <Pill>vs {g.opponent}</Pill>
+        <GameTypeBadge game={g} />
         <Pill tone="muted">{g.home_away === "away" ? "Away" : "Home"}</Pill>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -248,7 +272,7 @@ function GameCard({
             Edit Game Stats
           </BubbleButton>
         ) : null}
-        {isFinal && canEditStats ? <ShareGameButton gameId={g.id} /> : null}
+        {isFinal && canEditStats && isPublicGameShareable(g) ? <ShareGameButton gameId={g.id} /> : null}
         {isFinal ? null : (
           <>
             <BubbleButton
@@ -268,6 +292,7 @@ function GameCard({
           </>
         )}
       </div>
+      {coach ? <GameLifecycleControls game={g} /> : null}
     </Panel>
   );
 }

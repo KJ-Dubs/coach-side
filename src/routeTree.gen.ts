@@ -52,6 +52,7 @@ import { Route as AuthenticatedFilmNewRouteImport } from './routes/_authenticate
 import { Route as AuthenticatedGameGameIdRouteImport } from './routes/_authenticated/game.$gameId'
 import { Route as AuthenticatedGamesIndexRouteImport } from './routes/_authenticated/games.index'
 import { Route as AuthenticatedGamesNewRouteImport } from './routes/_authenticated/games.new'
+import { Route as AuthenticatedGamesTestRouteImport } from './routes/_authenticated/games/test'
 import { Route as AuthenticatedPlaysIndexRouteImport } from './routes/_authenticated/plays.index'
 import { Route as AuthenticatedPlaysNewRouteImport } from './routes/_authenticated/plays.new'
 import { Route as AuthenticatedPracticeIndexRouteImport } from './routes/_authenticated/practice.index'
@@ -295,6 +296,11 @@ const AuthenticatedGamesNewRoute = AuthenticatedGamesNewRouteImport.update({
   path: '/games/new',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedGamesTestRoute = AuthenticatedGamesTestRouteImport.update({
+  id: '/games/test',
+  path: '/games/test',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedPlaysIndexRoute = AuthenticatedPlaysIndexRouteImport.update({
   id: '/plays/',
   path: '/plays/',
@@ -472,6 +478,7 @@ export interface FileRoutesByFullPath {
   '/film/new': typeof AuthenticatedFilmNewRoute
   '/game/$gameId': typeof AuthenticatedGameGameIdRoute
   '/games/new': typeof AuthenticatedGamesNewRoute
+  '/games/test': typeof AuthenticatedGamesTestRoute
   '/plays/new': typeof AuthenticatedPlaysNewRoute
   '/practice/$planId': typeof AuthenticatedPracticePlanIdRoute
   '/review/$gameId': typeof AuthenticatedReviewGameIdRoute
@@ -541,6 +548,7 @@ export interface FileRoutesByTo {
   '/film/new': typeof AuthenticatedFilmNewRoute
   '/game/$gameId': typeof AuthenticatedGameGameIdRoute
   '/games/new': typeof AuthenticatedGamesNewRoute
+  '/games/test': typeof AuthenticatedGamesTestRoute
   '/plays/new': typeof AuthenticatedPlaysNewRoute
   '/practice/$planId': typeof AuthenticatedPracticePlanIdRoute
   '/review/$gameId': typeof AuthenticatedReviewGameIdRoute
@@ -612,6 +620,7 @@ export interface FileRoutesById {
   '/_authenticated/film/new': typeof AuthenticatedFilmNewRoute
   '/_authenticated/game/$gameId': typeof AuthenticatedGameGameIdRoute
   '/_authenticated/games/new': typeof AuthenticatedGamesNewRoute
+  '/_authenticated/games/test': typeof AuthenticatedGamesTestRoute
   '/_authenticated/plays/new': typeof AuthenticatedPlaysNewRoute
   '/_authenticated/practice/$planId': typeof AuthenticatedPracticePlanIdRoute
   '/_authenticated/review/$gameId': typeof AuthenticatedReviewGameIdRoute
@@ -683,6 +692,7 @@ export interface FileRouteTypes {
     | '/film/new'
     | '/game/$gameId'
     | '/games/new'
+    | '/games/test'
     | '/plays/new'
     | '/practice/$planId'
     | '/review/$gameId'
@@ -752,6 +762,7 @@ export interface FileRouteTypes {
     | '/film/new'
     | '/game/$gameId'
     | '/games/new'
+    | '/games/test'
     | '/plays/new'
     | '/practice/$planId'
     | '/review/$gameId'
@@ -822,6 +833,7 @@ export interface FileRouteTypes {
     | '/_authenticated/film/new'
     | '/_authenticated/game/$gameId'
     | '/_authenticated/games/new'
+    | '/_authenticated/games/test'
     | '/_authenticated/plays/new'
     | '/_authenticated/practice/$planId'
     | '/_authenticated/review/$gameId'
@@ -1189,6 +1201,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedGamesNewRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/games/test': {
+      id: '/_authenticated/games/test'
+      path: '/games/test'
+      fullPath: '/games/test'
+      preLoaderRoute: typeof AuthenticatedGamesTestRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/plays/': {
       id: '/_authenticated/plays/'
       path: '/plays'
@@ -1389,6 +1408,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedFilmNewRoute: typeof AuthenticatedFilmNewRoute
   AuthenticatedGameGameIdRoute: typeof AuthenticatedGameGameIdRoute
   AuthenticatedGamesNewRoute: typeof AuthenticatedGamesNewRoute
+  AuthenticatedGamesTestRoute: typeof AuthenticatedGamesTestRoute
   AuthenticatedPlaysNewRoute: typeof AuthenticatedPlaysNewRoute
   AuthenticatedPracticePlanIdRoute: typeof AuthenticatedPracticePlanIdRoute
   AuthenticatedReviewGameIdRoute: typeof AuthenticatedReviewGameIdRoute
@@ -1429,6 +1449,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedFilmNewRoute: AuthenticatedFilmNewRoute,
   AuthenticatedGameGameIdRoute: AuthenticatedGameGameIdRoute,
   AuthenticatedGamesNewRoute: AuthenticatedGamesNewRoute,
+  AuthenticatedGamesTestRoute: AuthenticatedGamesTestRoute,
   AuthenticatedPlaysNewRoute: AuthenticatedPlaysNewRoute,
   AuthenticatedPracticePlanIdRoute: AuthenticatedPracticePlanIdRoute,
   AuthenticatedReviewGameIdRoute: AuthenticatedReviewGameIdRoute,

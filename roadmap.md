@@ -13,3 +13,14 @@
 - [x] Add durable team-scoped checkout attempt provenance and safe reconciliation
 - [x] Pin checkout return/restore to the authorized target team and reset stale UI state
 - [x] Run targeted/full tests, typecheck and build; commit without publishing
+
+# GameDay Lifecycle and Shooting Analytics
+
+- [ ] Add additive game type/trash lifecycle storage, authorization, sharing and offline safeguards
+- [ ] Add shared eligibility rules and apply them to coach, public, export and AI aggregates
+- [ ] Add lifecycle actions and isolated local Test Mode to GameDay
+- [ ] Add shared shooting formulas, 17-zone coordinate mapping and coverage-aware tests
+- [ ] Add responsive team/player zone heatmaps, filters, rankings and report integrations
+- [ ] Extend deterministic AI shooting analytics with eligibility and entitlement checks
+- [ ] Run focused/full tests, typecheck, build and responsive browser verification
+- [ ] Commit all completed changes without publishing; document any remaining limitations

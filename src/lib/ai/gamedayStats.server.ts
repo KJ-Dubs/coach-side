@@ -8,6 +8,7 @@ import { CoachSideError, requireCoachTeam, type Db } from "@/lib/coachside/servi
 import type { Game, GameEvent, Substitution } from "@/lib/types";
 import { billingEnforced, teamHasAiAccess } from "./access.server";
 import type { StatsBundle } from "./gamedayStats";
+import { eligibleGames } from "@/lib/gameLifecycle";
 
 const PAGE = 1000;
 async function pages<T>(build: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
@@ -26,7 +27,7 @@ export async function loadTeamStats(db: Db, teamId: string) {
   const { team } = await requireCoachTeam(db, teamId);
   if (!(await teamHasAiAccess(db, team.id, await billingEnforced())))
     throw new CoachSideError("NO_ACCESS", "GameDay stats in the assistant need CoachSide Complete on that team.");
-  const games = await pages<Game>((f, t) => db.from("games").select("*").eq("team_id", team.id).eq("status", "final").order("game_date").order("id").range(f, t));
+  const games = eligibleGames(await pages<Game>((f, t) => db.from("games").select("*").eq("team_id", team.id).eq("status", "final").order("game_date").order("id").range(f, t)), { includeScrimmages: true });
   const ids = games.map((g) => g.id);
   const events: GameEvent[] = [];
   const subs: Substitution[] = [];

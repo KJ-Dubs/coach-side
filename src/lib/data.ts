@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { alertTeam } from "./teamAlerts";
 import { normalizeHex } from "./teamTheme";
 import { trackActivityOnce } from "./activity";
+import { eligibleGames, type GameEligibilityOptions, type GameType } from "./gameLifecycle";
 import type {
   CalendarConnection,
   CalendarMapping,
@@ -157,9 +158,17 @@ export type SeasonBundle = {
   subs: Substitution[];
 };
 
-export async function fetchSeasonBundle(opts?: { finalOnly?: boolean; teamId?: string }): Promise<SeasonBundle> {
-  const all = opts?.teamId ? await fetchAll<Game>((from, to) => supabase.from("games").select("*").eq("team_id", opts.teamId as string).order("game_date").range(from, to)) : await fetchGames();
-  const games = opts?.finalOnly === false ? all : all.filter((g) => g.status === "final");
+export async function fetchSeasonBundle(
+  opts?: { finalOnly?: boolean; teamId?: string } & GameEligibilityOptions,
+): Promise<SeasonBundle> {
+  const all = opts?.teamId
+    ? await fetchAll<Game>((from, to) =>
+        supabase.from("games").select("*").eq("team_id", opts.teamId as string).order("game_date").range(from, to),
+      )
+    : await fetchGames();
+  // History explicitly requests every row, including Trash. Every aggregate
+  // defaults to finalized, non-trashed Official games only.
+  const games = opts?.finalOnly === false ? all : eligibleGames(all, opts);
   const ids = games.map((g) => g.id);
   const [events, subs] = await Promise.all([fetchEventsForGames(ids), fetchSubsForGames(ids)]);
   return { games, events, subs };
@@ -176,6 +185,7 @@ export async function createGame(input: {
   overtime_minutes: number;
   stat_tracking_config?: Record<string, unknown> | null;
   rules_config?: Record<string, unknown> | null;
+  game_type?: GameType;
 }): Promise<Game> {
   const { data, error } = await supabase
     .from("games")
@@ -202,9 +212,24 @@ export async function endGame(
   if (error) throw error;
 }
 
-export async function deleteGame(gameId: string) {
-  const { error } = await supabase.from("games").delete().eq("id", gameId);
+export type GameLifecycleAction = "finalize" | "reopen" | "trash" | "restore" | "reclassify";
+
+export async function updateGameLifecycle(
+  gameId: string,
+  action: GameLifecycleAction,
+  gameType?: GameType,
+) {
+  const { error } = await supabase.rpc("set_game_lifecycle" as never, {
+    _game: gameId,
+    _action: action,
+    _game_type: gameType ?? null,
+  } as never);
   if (error) throw error;
+}
+
+/** Backward-compatible caller: deletion is now recoverable Trash, never physical deletion. */
+export async function deleteGame(gameId: string) {
+  return updateGameLifecycle(gameId, "trash");
 }
 
 /* ---------------- plays ---------------- */

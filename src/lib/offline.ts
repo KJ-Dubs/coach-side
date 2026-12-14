@@ -5,20 +5,29 @@ import { supabase } from "@/integrations/supabase/client";
 import type { GameEvent, Substitution } from "./types";
 
 const DB_NAME = "courtflow";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const OPS = "ops";
 const CACHE = "cache";
+const CONFLICTS = "conflicts";
 
-export type QueueOp =
-  | { id: string; kind: "insert_event"; payload: GameEvent }
-  | { id: string; kind: "delete_event"; payload: { id: string } }
-  | { id: string; kind: "update_event"; payload: Partial<GameEvent> & { id: string } }
-  | { id: string; kind: "insert_sub"; payload: Substitution }
-  | {
-      id: string;
-      kind: "update_game";
-      payload: { id: string } & Record<string, unknown>;
-    };
+type QueueOpBase = { id: string; revision?: number };
+export type QueueOp = QueueOpBase & (
+  | { kind: "insert_event"; payload: GameEvent }
+  | { kind: "delete_event"; payload: { id: string; game_id: string } }
+  | { kind: "update_event"; payload: Partial<GameEvent> & { id: string; game_id: string } }
+  | { kind: "insert_sub"; payload: Substitution }
+  | { kind: "update_game"; payload: { id: string } & Record<string, unknown> }
+);
+
+export type QueueConflict = { id: string; op: QueueOp; reason: string; at: string };
+export type QueueSyncResult = { status?: string; revision?: number } | null;
+
+/** Terminal lifecycle conflicts are quarantined instead of blocking unrelated games forever. */
+export function queueResultAction(result: QueueSyncResult): "applied" | "quarantine" | "retry" {
+  if (result?.status === "applied") return "applied";
+  if (result?.status === "conflict" || result?.status === "rejected") return "quarantine";
+  return "retry";
+}
 
 function idb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -27,6 +36,7 @@ function idb(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains(OPS)) db.createObjectStore(OPS, { keyPath: "id" });
       if (!db.objectStoreNames.contains(CACHE)) db.createObjectStore(CACHE);
+      if (!db.objectStoreNames.contains(CONFLICTS)) db.createObjectStore(CONFLICTS, { keyPath: "id" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -69,6 +79,16 @@ export async function pendingOps(): Promise<QueueOp[]> {
 
 async function removeOp(id: string) {
   await tx(OPS, "readwrite", (s) => s.delete(id));
+}
+
+export async function quarantinedOps(): Promise<QueueConflict[]> {
+  return tx<QueueConflict[]>(CONFLICTS, "readonly", (s) => s.getAll());
+}
+
+async function quarantine(op: QueueOp, reason: string) {
+  const conflict: QueueConflict = { id: op.id, op, reason, at: new Date().toISOString() };
+  await tx(CONFLICTS, "readwrite", (s) => s.put(conflict));
+  await removeOp(op.id);
 }
 
 export async function cacheSet(key: string, value: unknown) {
@@ -126,27 +146,22 @@ async function flushOnce(): Promise<number> {
   const ops = await pendingOps();
   for (const op of ops) {
     try {
-      if (op.kind === "insert_event") {
-        const { error } = await supabase.from("game_events").upsert(op.payload as never);
-        if (error) throw error;
-      } else if (op.kind === "delete_event") {
-        const { error } = await supabase.from("game_events").delete().eq("id", op.payload.id);
-        if (error) throw error;
-      } else if (op.kind === "update_event") {
-        const { id, ...rest } = op.payload;
-        const { error } = await supabase.from("game_events").update(rest as never).eq("id", id);
-        if (error) throw error;
-      } else if (op.kind === "insert_sub") {
-        const { error } = await supabase.from("substitutions").upsert(op.payload as never);
-        if (error) throw error;
-      } else if (op.kind === "update_game") {
-        const { id, ...rest } = op.payload;
-        const { error } = await supabase.from("games").update(rest as never).eq("id", id);
-        if (error) throw error;
+      const { data, error } = await supabase.rpc("apply_game_queue_op", {
+        _kind: op.kind,
+        _payload: op.payload as never,
+        _expected_revision: op.revision ?? 0,
+      });
+      if (error) throw error;
+      const action = queueResultAction(data as QueueSyncResult);
+      if (action === "applied") {
+        await removeOp(op.id);
+      } else if (action === "quarantine") {
+        await quarantine(op, (data as QueueSyncResult)?.status ?? "rejected");
+      } else {
+        break;
       }
-      await removeOp(op.id);
     } catch {
-      break; // keep order; retry later
+      break; // transport/permission retry: keep order and preserve local work
     }
   }
   return (await pendingOps()).length;

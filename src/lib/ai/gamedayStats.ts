@@ -11,6 +11,9 @@ import {
 } from "@/lib/stats";
 import { shotLocationNotes, uniqueEvents } from "@/lib/statTrends";
 import { computeCoverage, type TrackingKey } from "@/lib/gameConfig";
+import { eligibleGames } from "@/lib/gameLifecycle";
+import { shootingMetrics } from "@/lib/shootingMetrics";
+import { buildShootingAnalytics, rankShootingZones } from "@/lib/shootingZones";
 
 export type StatsBundle = {
   games: Game[];
@@ -18,7 +21,7 @@ export type StatsBundle = {
   subs: Substitution[];
   players: Pick<Player, "id" | "jersey" | "name">[];
 };
-export type GameRange = { start_date?: string | null | undefined; end_date?: string | null | undefined; last_n?: number | null | undefined; opponent?: string | null | undefined };
+export type GameRange = { start_date?: string | null | undefined; end_date?: string | null | undefined; last_n?: number | null | undefined; opponent?: string | null | undefined; include_scrimmages?: boolean | null | undefined };
 
 export const MAX_GAME_ROWS = 40;
 const r1 = (n: number | null) => (n == null || !Number.isFinite(n) ? null : Math.round(n * 10) / 10);
@@ -31,7 +34,7 @@ const ZONES = ["rim", "paint", "midrange", "corner3", "wing3", "top3", "deep3"] 
 
 /** Final games only, de-duplicated, oldest → newest, then date/opponent/last-N filters. */
 export function selectGames(bundle: StatsBundle, range: GameRange = {}): Game[] {
-  let games = [...new Map(bundle.games.filter((g) => g.status === "final").map((g) => [g.id, g])).values()]
+  let games = [...new Map(eligibleGames(bundle.games, { includeScrimmages: range.include_scrimmages === true }).map((g) => [g.id, g])).values()]
     .sort((a, b) => a.game_date.localeCompare(b.game_date) || (a.created_at ?? "").localeCompare(b.created_at ?? "") || a.id.localeCompare(b.id));
   if (range.start_date) games = games.filter((g) => g.game_date.slice(0, 10) >= range.start_date!);
   if (range.end_date) games = games.filter((g) => g.game_date.slice(0, 10) <= range.end_date!);
@@ -120,13 +123,17 @@ function teamSummary(games: Game[], byGame: Map<string, GameEvent[]>) {
     zones[z] = split({ made: s.filter((e) => e.event_type === "MADE").length, att: s.length });
   }
   const notes = shotLocationNotes(own);
+  const spatial = buildShootingAnalytics(own);
   const n = games.length;
   return {
     games: n,
     record: { wins: line.wins, losses: line.losses, ties: line.ties },
     ppg: n ? r1(line.pts / n) : null, opp_ppg: n ? r1(line.oppPts / n) : null,
     avg_margin: n ? r1((line.pts - line.oppPts) / n) : null,
-    shooting: { fg: split(line.fg), two: split(line.two), three: split(line.three), ft: split(line.ft), rim: split(line.rim), three_made: line.three.made, three_attempted: line.three.att },
+    shooting: { fg: split(line.fg), two: split(line.two), three: split(line.three), ft: split(line.ft), rim: split(line.rim), three_made: line.three.made, three_attempted: line.three.att,
+      efg_pct: r1(spatial.metrics.efgPct), ts_pct: r1(spatial.metrics.tsPct), pps: r2(spatial.metrics.pps), ts_coefficient: 0.475, ts_convention: "High-school approximation" },
+    zone_efficiency: rankShootingZones(spatial).slice(0, 17).map((zone) => ({ zone: zone.zone, label: zone.label, pps: r2(zone.metrics.pps), efg_pct: r1(zone.metrics.efgPct), fg_pct: r1(zone.metrics.fgPct), made: zone.metrics.fgMade, attempts: zone.metrics.fgAttempts, attempt_share_pct: r1(zone.attemptShare), low_sample: zone.lowSample })),
+    located_shot_attempts: spatial.locatedAttempts, invalid_shot_locations: spatial.invalidAttempts, location_coverage_pct: r1(spatial.locationCoverage),
     counting,
     rebounds: { total: reb.total, offensive: reb.offensive, defensive: reb.defensive },
     assist_turnover_ratio: both && to ? r2(ast / to) : null,
@@ -156,7 +163,7 @@ function opponentSummary(games: Game[], byGame: Map<string, GameEvent[]>) {
 }
 
 export const CONVENTIONS =
-  "Only final games count. Percentages are weighted (total makes / total attempts), never averaged. per_game uses only fully tracked games; null means not tracked (not zero). Own-team rebounds not marked offensive count as defensive. Shot zones are location-based; shots_without_zone were recorded without a mapped location.";
+  "Only finalized, non-trashed Official games count by default; finalized Scrimmages are included only when explicitly requested, and Test games never count. Percentages are weighted (total makes / total attempts), never averaged. eFG=(FGM+0.5*3PM)/FGA; TS uses the labeled 0.475 high-school approximation; PPS is field-goal points/FGA. Zone rankings require 10 attempts by default. per_game uses only fully tracked games; null means not tracked (not zero). Own-team rebounds not marked offensive count as defensive. Shot zones are location-based; unlocated shots remain in global shooting but not spatial denominators.";
 
 /** Team + opponent stats, optional last-N vs earlier comparison and per-game trend rows. */
 export function teamStats(bundle: StatsBundle, range: GameRange = {}, compareLastN?: number | null) {
@@ -191,9 +198,9 @@ export function teamStats(bundle: StatsBundle, range: GameRange = {}, compareLas
 }
 const RATE_KEYS_COV: Record<RateKey, TrackingKey> = { reb: "rebounds", ast: "assists", stl: "steals", blk: "blocks", to: "turnovers", pf: "fouls" };
 
-export const PLAYER_SORTS = ["pts", "ppg", "reb", "rpg", "ast", "apg", "stl", "blk", "to", "tpg", "pf", "fg_pct", "two_pct", "three_pct", "ft_pct", "three_made", "three_att", "ast_to"] as const;
+export const PLAYER_SORTS = ["pts", "ppg", "reb", "rpg", "ast", "apg", "stl", "blk", "to", "tpg", "pf", "fg_pct", "two_pct", "three_pct", "ft_pct", "efg_pct", "ts_pct", "pps", "three_made", "three_att", "ast_to"] as const;
 export type PlayerSort = (typeof PLAYER_SORTS)[number];
-const DEFAULT_MIN_ATT: Partial<Record<PlayerSort, number>> = { fg_pct: 10, two_pct: 8, three_pct: 5, ft_pct: 5 };
+const DEFAULT_MIN_ATT: Partial<Record<PlayerSort, number>> = { fg_pct: 10, two_pct: 8, three_pct: 5, ft_pct: 5, efg_pct: 10, ts_pct: 10, pps: 10 };
 
 function matchPlayers(players: StatsBundle["players"], query: string) {
   const q = query.trim().toLowerCase().replace(/^#/, "");
@@ -216,12 +223,14 @@ export function playerStats(bundle: StatsBundle, range: GameRange = {}, opts: { 
   const row = (id: string) => {
     const l = lines.get(id)!;
     const p = roster.get(id);
+    const efficiency = shootingMetrics({ twoMade: l.two.made, twoAttempts: l.two.att, threeMade: l.three.made, threeAttempts: l.three.att, ftMade: l.ft.made, ftAttempts: l.ft.att });
     return {
       jersey: p?.jersey ?? null, name: p?.name ?? "Unknown player", games: l.games, starts: l.starts,
       minutes: l.seconds ? r1(l.seconds / 60) : null,
       pts: l.pts, ppg: l.games ? r1(l.pts / l.games) : null,
       reb: l.reb, rpg: rate(l, "reb"), ast: l.ast, apg: rate(l, "ast"), stl: l.stl, blk: l.blk, to: l.to, tpg: rate(l, "to"), pf: l.pf,
       fg: split(l.fg), two: split(l.two), three: split(l.three), ft: split(l.ft),
+      efg_pct: r1(efficiency.efgPct), ts_pct: r1(efficiency.tsPct), pps: r2(efficiency.pps),
       ast_to: l.rates.ast.games && l.rates.to.total ? r2(l.rates.ast.total / l.rates.to.total) : null,
       fully_tracked_games: Object.fromEntries(RATE_KEYS.map((k) => [RATE_LABEL[k], l.rates[k].games])),
     };
@@ -249,6 +258,9 @@ export function playerStats(bundle: StatsBundle, range: GameRange = {}, opts: { 
       case "two_pct": return r.two.att >= minAtt ? r.two.pct : null;
       case "three_pct": return r.three.att >= minAtt ? r.three.pct : null;
       case "ft_pct": return r.ft.att >= minAtt ? r.ft.pct : null;
+      case "efg_pct": return r.fg.att >= minAtt ? r.efg_pct : null;
+      case "ts_pct": return r.fg.att >= minAtt ? r.ts_pct : null;
+      case "pps": return r.fg.att >= minAtt ? r.pps : null;
       case "three_made": return r.three.made;
       case "three_att": return r.three.att;
       default: return (r[sort] as number | null) ?? null;

@@ -7,6 +7,7 @@ import { resolveRole, useAccess } from "@/lib/access";
 import { BubbleButton, EmptyState, Label, Panel, Pill, StatTile } from "@/components/Bubbles";
 import { StatTrendTile } from "@/components/game/StatTrendSheet";
 import { ShotChart } from "@/components/court/ShotChart";
+import { ShootingHeatmap } from "@/components/game/ShootingHeatmap";
 import { fetchAllPlayers, fetchSeasonBundle, fetchTeams } from "@/lib/data";
 import {
   aggregatePlayers,
@@ -320,6 +321,7 @@ function PlayerStatsPage() {
             </div>
             <ShotChart events={playerEvents} />
           </Panel>
+          <ShootingHeatmap games={teamGames} events={teamEvents} players={teamPlayers.filter((p) => selectedIds.includes(p.id))} title="Selected players shooting efficiency" />
         </div>
       ) : (
 
@@ -404,6 +406,7 @@ function PlayerStatsPage() {
             </div>
             <ShotChart events={playerEvents} />
           </Panel>
+          <ShootingHeatmap games={teamGames} events={teamEvents} players={[player]} title={`#${player.jersey} shooting efficiency`} />
         </div>
       )}
     </AppShell>

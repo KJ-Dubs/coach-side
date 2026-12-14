@@ -10,6 +10,7 @@ import { ZONE_LABEL, type Zone } from "@/lib/court";
 import { STAT_CATEGORY_FOR, computeCoverage } from "@/lib/gameConfig";
 import { TrackingCoverageCard } from "@/components/game/TrackingCoverage";
 import { PublicStatComparison } from "@/components/game/PublicStatComparison";
+import { ShootingHeatmap } from "@/components/game/ShootingHeatmap";
 import { formatStatReading } from "@/components/game/StatTrendSheet";
 import { scopedEvents, shotLocationNotes, STAT_METRICS, statReading, type StatMetric, type StatScope } from "@/lib/statTrends";
 import { ChartNoAxesCombined } from "lucide-react";
@@ -159,11 +160,12 @@ function PublicReport() {
           {players.map(p => <BubbleButton key={p.id} size="sm" tone={player === p.id ? "grape" : "neutral"} onClick={() => setPlayer(p.id)}>#{p.jersey}</BubbleButton>)}</> : null}
       </Panel>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {(["3PT", "2PT", "FG", "FT"] as StatMetric[]).map(t => <BubbleButton key={t} tone={t === "3PT" ? "grape" : "neutral"} className="min-w-0 flex-col rounded-xl py-3" onClick={() => setMetric(t)} aria-label={`${STAT_METRICS[t]} comparison`}>
+        {(["3PT", "2PT", "FG", "FT", "EFG", "TS", "PPS"] as StatMetric[]).map(t => <BubbleButton key={t} tone={t === "3PT" ? "grape" : "neutral"} className="min-w-0 flex-col rounded-xl py-3" onClick={() => setMetric(t)} aria-label={`${STAT_METRICS[t]} comparison`}>
           <span className="text-xs">{STAT_METRICS[t]} · {scopeLabel}</span><span className="text-sm font-black">{formatStatReading(statReading(game, events, t, scope))}</span>
           <span className="flex items-center gap-1 text-xs"><ChartNoAxesCombined className="h-3.5 w-3.5" />Compare</span>
         </BubbleButton>)}
       </div>
+      <ShootingHeatmap games={[game]} events={events} players={players} defaultGameId={game.id} title="Shared game shooting zones" />
       {metric ? <PublicStatComparison token={token} report={report} metric={metric} scope={scope} scopeLabel={scopeLabel} onClose={() => setMetric(null)} onResetPeriod={() => setQ("ALL")} /> : null}
       <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Panel className="flex min-w-0 flex-col gap-2 overflow-hidden">

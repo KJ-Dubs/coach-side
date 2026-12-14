@@ -21,6 +21,7 @@ import {
 import type { GameEvent, Player } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { fmtSplit, opponentLine, scoreFromEvents } from "@/lib/stats";
+import { reconcileGameEvents } from "@/lib/eventReconciliation";
 import { EventEditor } from "@/components/court/EventEditor";
 import { TileEditor, EndGameCheck, type TileKind } from "@/components/game/LiveTileEditor";
 import { supabase } from "@/integrations/supabase/client";
@@ -28,6 +29,7 @@ import { bonusLabel, countFouls, diffTracking, foulWindow, normalizeHistory, nor
 import { ClockEditor, TrackingSettingsSheet } from "@/components/game/TrackingSettingsSheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { TeamThemeProvider } from "@/components/TeamThemeProvider";
+import { GameLifecycleControls, GameTypeBadge } from "@/components/game/GameLifecycleControls";
 import { hasModule, useEntitlement } from "@/lib/entitlements";
 
 export const Route = createFileRoute("/_authenticated/game/$gameId")({
@@ -110,6 +112,7 @@ function LiveGamePage() {
   const [eventsExpanded, setEventsExpanded] = useState(false);
   const [finalized, setFinalized] = useState(false);
   const [endPrompt, setEndPrompt] = useState(false);
+  const [exitMenu, setExitMenu] = useState(false);
   const [courtZoom, setCourtZoom] = useState<CourtZoom>("full");
   const [orientLocked, setOrientLocked] = useState(false);
   // Bench player who just got a stat while five are already on the floor.
@@ -169,6 +172,8 @@ function LiveGamePage() {
 
   const stateKey = `game-state-${gameId}`;
   const eventsKey = `game-events-${gameId}`;
+  const lifecycleRevisionRef = useRef(0);
+  lifecycleRevisionRef.current = game.data?.lifecycle_revision ?? 0;
 
   /* ---------------- load (server first, local cache fallback) ---------------- */
   useEffect(() => {
@@ -183,20 +188,14 @@ function LiveGamePage() {
         courtZoom?: CourtZoom;
       }>(stateKey);
       let serverEvents: GameEvent[] = [];
+      let serverAuthoritative = true;
       try {
         serverEvents = await fetchEvents(gameId);
       } catch {
-        serverEvents = [];
+        serverAuthoritative = false;
       }
       const ops = await pendingOps();
-      const deleted = new Set(
-        ops.filter((o) => o.kind === "delete_event").map((o) => (o.payload as { id: string }).id),
-      );
-      const byId = new Map<string, GameEvent>();
-      for (const e of [...serverEvents, ...cachedEvents]) byId.set(e.id, e);
-      const merged = [...byId.values()]
-        .filter((e) => !deleted.has(e.id))
-        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+      const merged = reconcileGameEvents(serverEvents, cachedEvents, ops, gameId, serverAuthoritative);
       if (cancelled) return;
       setEvents(merged);
       const g = game.data;
@@ -337,7 +336,7 @@ function LiveGamePage() {
         }
         return [...prev, e];
       });
-      void enqueue({ id: opId(), kind: "insert_event", payload: e }).then(() =>
+      void enqueue({ id: opId(), revision: lifecycleRevisionRef.current, kind: "insert_event", payload: e }).then(() =>
         flushQueue().then(setPending),
       );
       lastAddRef.current = { sig, at: now, event: e };
@@ -348,7 +347,7 @@ function LiveGamePage() {
 
   const updateEvent = useCallback((id: string, patch: Partial<GameEvent>) => {
     setEvents((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
-    void enqueue({ id: opId(), kind: "update_event", payload: { id, ...patch } }).then(() =>
+    void enqueue({ id: opId(), revision: lifecycleRevisionRef.current, kind: "update_event", payload: { id, game_id: gameId, ...patch } }).then(() =>
       flushQueue().then(setPending),
     );
   }, []);
@@ -359,7 +358,7 @@ function LiveGamePage() {
   const logSub = useCallback(
     (out: string | null, inId: string, after: string[]) => {
       void enqueue({
-        id: opId(),
+        id: opId(), revision: lifecycleRevisionRef.current,
         kind: "insert_sub",
         payload: {
           id: uuid(),
@@ -403,7 +402,7 @@ function LiveGamePage() {
 
   const deleteEvent = useCallback((id: string) => {
     setEvents((prev) => prev.filter((e) => e.id !== id));
-    void enqueue({ id: opId(), kind: "delete_event", payload: { id } }).then(() =>
+    void enqueue({ id: opId(), revision: lifecycleRevisionRef.current, kind: "delete_event", payload: { id, game_id: gameId } }).then(() =>
       flushQueue().then(setPending),
     );
   }, []);
@@ -434,7 +433,7 @@ function LiveGamePage() {
   const saveGameState = useCallback(
     async (status: "live" | "final") => {
       await enqueue({
-        id: opId(),
+        id: opId(), revision: lifecycleRevisionRef.current,
         kind: "update_game",
         payload: {
           id: gameId,
@@ -454,6 +453,13 @@ function LiveGamePage() {
     },
     [gameId, quarter, teamScore, oppScore],
   );
+
+  const saveAndExit = async () => {
+    setRunning(false);
+    await saveGameState("live");
+    toast.success("Game saved as unfinished — resume it from Game History");
+    navigate({ to: "/games" });
+  };
 
   /** Persist final status locally + remotely (queued when offline). */
   const finalizeGame = useCallback(async () => {
@@ -937,7 +943,7 @@ function LiveGamePage() {
   // toggle is appended to tracking_history so reports can disclose coverage.
   const patchGame = (patch: Record<string, unknown>) => {
     queryClient.setQueryData(["game", gameId], (old: unknown) => (old ? { ...(old as object), ...patch } : old));
-    void enqueue({ id: opId(), kind: "update_game", payload: { id: gameId, ...patch } }).then(() => flushQueue().then(setPending));
+    void enqueue({ id: opId(), revision: lifecycleRevisionRef.current, kind: "update_game", payload: { id: gameId, ...patch } }).then(() => flushQueue().then(setPending));
   };
   const saveTracking = (next: TrackingConfig) => {
     const changes = diffTracking(tracking, next, { period: quarter, eventCount: events.length, userId });
@@ -995,7 +1001,7 @@ function LiveGamePage() {
 
         <Panel className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5 p-1.5 sm:flex sm:flex-wrap">
           <div className="flex min-w-0 flex-wrap gap-2">
-            <BubbleButton size="sm" tone="neutral" onClick={() => navigate({ to: "/dashboard" })}>⌂ Home</BubbleButton>
+            <BubbleButton size="sm" tone={exitMenu ? "flame" : "neutral"} onClick={() => setExitMenu((value) => !value)}>⌂ Exit / Menu</BubbleButton>
             <BubbleButton size="sm" tone="grape" aria-label="Tracking settings" onClick={() => setSettingsOpen(true)}>⚙ Tracking</BubbleButton>
             <BubbleButton size="sm" tone="grape" onClick={() => { void trackActivity("board_used_in_game", { entityId: gameId }); navigate({ to: "/board" }); }}>✎ Timeout Board</BubbleButton>
             {rules.timeoutsFull + rules.timeouts30 > 0 ? (
@@ -1017,6 +1023,23 @@ function LiveGamePage() {
             </BubbleButton>
           </div>
         </Panel>
+
+        {exitMenu && game.data ? (
+          <Panel className="flex flex-col gap-2 border-flame/50 p-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Pill tone="flame">Game exit</Pill>
+              <GameTypeBadge game={game.data} />
+              <BubbleButton size="sm" tone="grape" onClick={() => setExitMenu(false)}>Resume Game</BubbleButton>
+              <BubbleButton size="sm" tone="neutral" onClick={() => void saveAndExit()}>Save & Exit</BubbleButton>
+            </div>
+            <GameLifecycleControls game={game.data} onChanged={() => {
+              void game.refetch().then(({ data }) => {
+                if (data?.trashed_at) navigate({ to: "/games" });
+                setFinalized(data?.status === "final");
+              });
+            }} />
+          </Panel>
+        ) : null}
 
         <div className="grid min-w-0 gap-1.5 lg:grid-cols-[minmax(0,1fr)_380px]">
           {/* COURT — always visible, never replaced */}
@@ -1293,6 +1316,7 @@ function LiveGamePage() {
             <Panel className={cn("flex flex-col gap-1.5 p-1.5", endPrompt && "border-flame/60")}>
               <div className="flex flex-wrap items-center gap-2">
                 <Label>Game status</Label>
+                {game.data ? <GameTypeBadge game={game.data} /> : null}
                 <Pill tone={finalized ? "muted" : "grape"}>{finalized ? "Final — saved" : "In progress"}</Pill>
                 <Pill tone={online ? (pending ? "flame" : "grape") : "flame"}>{online ? (pending ? `Syncing ${pending}` : "Synced") : `Offline · ${pending} queued`}</Pill>
                 {isOvertime ? <Pill tone="flame">OT{quarter - periods > 1 ? quarter - periods : ""}</Pill> : null}
@@ -1361,7 +1385,7 @@ function LiveGamePage() {
           onDelete={deleteEvent}
           onSetQuarter={(q) => {
             setQuarter(q);
-            void enqueue({ id: opId(), kind: "update_game", payload: { id: gameId, quarter: q } }).then(() => flushQueue().then(setPending));
+            void enqueue({ id: opId(), revision: lifecycleRevisionRef.current, kind: "update_game", payload: { id: gameId, quarter: q } }).then(() => flushQueue().then(setPending));
           }}
           onClose={() => setTileEdit(null)}
         />

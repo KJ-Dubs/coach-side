@@ -53,6 +53,12 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-heat-1: var(--heat-1);
+  --color-heat-2: var(--heat-2);
+  --color-heat-3: var(--heat-3);
+  --color-heat-4: var(--heat-4);
+  --color-heat-5: var(--heat-5);
+  --color-heat-empty: var(--heat-empty);
   /* "Free / included" marker on marketing and billing surfaces. */
   --color-success: var(--chart-4);
   --color-sidebar: var(--sidebar);
@@ -117,6 +123,12 @@
   --chart-3: oklch(0.7 0.15 180);
   --chart-4: oklch(0.75 0.16 130);
   --chart-5: oklch(0.65 0.2 350);
+  --heat-1: oklch(0.58 0.2 25);
+  --heat-2: var(--flame);
+  --heat-3: var(--gold);
+  --heat-4: var(--green);
+  --heat-5: oklch(0.48 0.13 145);
+  --heat-empty: var(--surface-2);
   --sidebar: oklch(0.19 0.016 285);
   --sidebar-foreground: oklch(0.97 0.005 285);
   --sidebar-primary: oklch(0.62 0.22 300);

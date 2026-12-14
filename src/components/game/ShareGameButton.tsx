@@ -14,7 +14,7 @@ export function ShareGameButton({ gameId, size = "sm" }: { gameId: string; size?
   const q = useQuery({
     queryKey: key,
     queryFn: async () => {
-      const { data, error } = await supabase.from("game_share_links").select("token,include_season_stats").eq("game_id", gameId).maybeSingle();
+      const { data, error } = await supabase.from("game_share_links").select("token,include_season_stats,include_scrimmages").eq("game_id", gameId).maybeSingle();
       if (error) throw error;
       return data;
     },
@@ -77,6 +77,17 @@ export function ShareGameButton({ gameId, size = "sm" }: { gameId: string; size?
     } catch { toast.error("Couldn't change season sharing"); } finally { setBusy(false); }
   };
 
+  const setScrimmages = async (include: boolean) => {
+    if (include && !window.confirm("Include finalized scrimmages in this link's public team season totals? Test games are never included.")) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc("set_game_share_scrimmages", { _game: gameId, _include: include });
+      if (error) throw error;
+      await qc.invalidateQueries({ queryKey: key });
+      toast.success(include ? "Finalized scrimmages included" : "Scrimmages excluded");
+    } catch { toast.error("Couldn't change scrimmage sharing"); } finally { setBusy(false); }
+  };
+
   return (
     <div ref={ref} className="relative inline-flex max-w-full flex-wrap items-center justify-center gap-1.5">
       <BubbleButton size={size} tone="grape" disabled={busy} onClick={() => void share()}>
@@ -90,9 +101,11 @@ export function ShareGameButton({ gameId, size = "sm" }: { gameId: string; size?
           </BubbleButton>
         </>
       ) : null}
-      {q.data ? <div className="flex items-center gap-2 rounded-xl border border-border bg-surface-2 px-3 py-2">
+      {q.data ? <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-2 px-3 py-2">
         <label htmlFor={`season-share-${gameId}`} className="text-xs font-bold">Include Season Statistics</label>
         <Switch id={`season-share-${gameId}`} checked={q.data.include_season_stats} disabled={busy} onCheckedChange={v => void setSeason(v)} />
+        <label htmlFor={`scrimmage-share-${gameId}`} className="text-xs font-bold">Include Scrimmages</label>
+        <Switch id={`scrimmage-share-${gameId}`} checked={q.data.include_scrimmages} disabled={busy} onCheckedChange={v => void setScrimmages(v)} />
       </div> : null}
       {open && q.data ? (
         <div className="absolute right-0 top-full z-30 mt-1 flex w-64 max-w-[90vw] flex-col gap-1 rounded-2xl border border-border bg-surface p-1.5 shadow-lg">

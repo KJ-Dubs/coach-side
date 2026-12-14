@@ -6,12 +6,15 @@ import { BubbleButton, Label, Pill, StatTile } from "@/components/Bubbles";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { fetchSeasonBundle } from "@/lib/data";
 import { fmtPct, fmtSplit } from "@/lib/stats";
-import { buildStatTrend, isRatioMetric, priorTrendRows, STAT_METRICS, statReading, trendSummary, type StatMetric, type StatReading, type StatScope, type TrendRow } from "@/lib/statTrends";
+import { buildStatTrend, isAdvancedShootingMetric, isRatioMetric, priorTrendRows, STAT_METRICS, statReading, trendSummary, type StatMetric, type StatReading, type StatScope, type TrendRow } from "@/lib/statTrends";
 import type { Game, GameEvent, Substitution } from "@/lib/types";
 
 export function formatStatReading(r: StatReading) {
   if (r.status === "none") return "Not tracked";
-  return `${r.split ? `${fmtSplit(r.split)} · ${fmtPct(r.split)}` : r.count}${r.status === "partial" ? " · Partial" : ""}`;
+  const value = r.advancedMetric
+    ? r.value === null ? "—" : r.advancedMetric === "PPS" ? r.value.toFixed(2) : `${r.value.toFixed(1)}%`
+    : r.split ? `${fmtSplit(r.split)} · ${fmtPct(r.split)}` : r.count;
+  return `${r.advancedMetric && r.split ? `${fmtSplit(r.split)} · ` : ""}${value}${r.status === "partial" ? " · Partial" : ""}`;
 }
 type Props = {
   teamId: string; metric: StatMetric; scope?: StatScope; scopeLabel?: string;
@@ -66,7 +69,9 @@ export function StatTrendPresentation({ rows, metric, scope = {}, scopeLabel = "
   const max = Math.max(1, ...chart.map(r => r.value ?? 0), season.average ?? 0);
   const x = (i: number) => chart.length < 2 ? 160 : 18 + i * 284 / (chart.length - 1);
   const y = (n: number) => 132 - n / max * 110;
-  const avg = (v: number | null) => v === null ? "—" : `${v.toFixed(1)}${isRatioMetric(metric) ? "%" : ""}`;
+  const ratioLike = isRatioMetric(metric) || isAdvancedShootingMetric(metric);
+  const percentMetric = isRatioMetric(metric) || metric === "EFG" || metric === "TS";
+  const avg = (v: number | null) => v === null ? "—" : `${v.toFixed(metric === "PPS" ? 2 : 1)}${percentMetric ? "%" : ""}`;
   const recorded = rows.filter(r => r.played && r.reading.status !== "none").reduce((n, r) => n + r.reading.count, 0);
   const recordedSplit = rows.filter(r => r.played && r.reading.status !== "none").reduce((s, r) => ({ made: s.made + (r.reading.split?.made ?? 0), att: s.att + (r.reading.split?.att ?? 0) }), { made: 0, att: 0 });
   return <Sheet open onOpenChange={open => { if (!open) onClose(); }}>
@@ -82,17 +87,17 @@ export function StatTrendPresentation({ rows, metric, scope = {}, scopeLabel = "
       </div>
       {unavailable ? <Pill tone="muted">{unavailable}</Pill> : loading ? <Pill>Loading season…</Pill> : failed ? <div className="rounded-xl border border-border p-3"><Pill tone="flame">Season unavailable · current report remains available</Pill><BubbleButton size="sm" onClick={() => retry?.()}>Retry</BubbleButton></div> : <>
         <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <StatTile label="Season recorded" value={isRatioMetric(metric) ? fmtSplit(recordedSplit) : recorded} hint="Includes recorded partial games" />
-          <StatTile label={isRatioMetric(metric) ? "Season weighted %" : "Per game"} value={avg(season.average)} hint={`${season.games} fully tracked games`} />
-          <StatTile label={isRatioMetric(metric) ? "Last 5 weighted %" : "Last 5 avg"} value={avg(recent.average)} hint={`${recent.games} fully tracked of ${Math.min(5, rows.length)}`} />
+          <StatTile label="Season recorded" value={ratioLike ? fmtSplit(recordedSplit) : recorded} hint="Includes recorded partial games" />
+          <StatTile label={ratioLike ? "Season weighted %" : "Per game"} value={avg(season.average)} hint={`${season.games} fully tracked games`} />
+          <StatTile label={ratioLike ? "Last 5 weighted %" : "Last 5 avg"} value={avg(recent.average)} hint={`${recent.games} fully tracked of ${Math.min(5, rows.length)}`} />
           <StatTile label="Prior game baseline" value={avg(baseline.average)} hint={`${baseline.games} fully tracked · selected game excluded`} />
         </div>
         <div className="mb-3 flex flex-wrap gap-2">
           <Pill tone="muted">{season.excluded} partial / untracked / DNP games excluded from averages</Pill>
-          {current?.value != null && current.status === "full" && baseline.average !== null && scope.quarter === undefined ? <Pill tone="grape">Latest vs prior average: {current.value - baseline.average >= 0 ? "+" : ""}{(current.value - baseline.average).toFixed(1)}{isRatioMetric(metric) ? " percentage points" : ""}</Pill> : null}
+          {current?.value != null && current.status === "full" && baseline.average !== null && scope.quarter === undefined ? <Pill tone="grape">Latest vs prior average: {current.value - baseline.average >= 0 ? "+" : ""}{(current.value - baseline.average).toFixed(1)}{percentMetric ? " percentage points" : ""}</Pill> : null}
           <BubbleButton size="sm" tone={range === "all" ? "grape" : "neutral"} onClick={() => setRange("all")}>All season</BubbleButton>
           <BubbleButton size="sm" tone={range === "five" ? "grape" : "neutral"} onClick={() => { setRange("five"); setCumulative(false); }}>Last 5</BubbleButton>
-          {!isRatioMetric(metric) ? <BubbleButton size="sm" tone={cumulative ? "flame" : "neutral"} onClick={() => { setCumulative(c => !c); setRange("all"); }}>Season cumulative</BubbleButton> : null}
+          {!ratioLike ? <BubbleButton size="sm" tone={cumulative ? "flame" : "neutral"} onClick={() => { setCumulative(c => !c); setRange("all"); }}>Season cumulative</BubbleButton> : null}
         </div>
         <div className="mb-3 rounded-xl border border-border bg-surface-2 p-2">
           <Label>{cumulative ? "Season cumulative · gaps after incomplete coverage" : "Game by game · dashed season average"}</Label>

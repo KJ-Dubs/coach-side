@@ -4,6 +4,7 @@
  */
 import { supabase } from "@/integrations/supabase/client";
 import type { CarryForward } from "./teamSeason";
+import { eligibleGames } from "./gameLifecycle";
 
 type Rpc = (fn: string, args?: Record<string, unknown>) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
 const rpc: Rpc = (fn, args) => (supabase.rpc as unknown as Rpc)(fn, args);
@@ -81,7 +82,7 @@ export async function fetchSeasonReview(teamId: string): Promise<SeasonReview> {
     supabase.from("practice_plans").select("id", { count: "exact", head: true }).eq("team_id", teamId),
   ]);
 
-  const games = (bundle?.games ?? []).filter((g) => g.team_id === teamId);
+  const games = eligibleGames((bundle?.games ?? []).filter((g) => g.team_id === teamId));
   let wins = 0, losses = 0, ties = 0;
   for (const g of games) {
     const us = Number(g.team_score ?? 0), them = Number(g.opp_score ?? 0);

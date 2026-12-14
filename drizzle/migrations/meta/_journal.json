@@ -211,6 +211,20 @@
       "when": 1797227656352,
       "tag": "0029_square_team_checkout_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797235145220,
+      "tag": "0030_gameday_lifecycle_storage_and_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797235162437,
+      "tag": "0031_gameday_public_report_eligibility",
+      "breakpoints": true
     }
   ]
 }

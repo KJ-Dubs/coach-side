@@ -64,6 +64,11 @@ export type Game = {
   rules_config?: unknown;
   tracking_history?: unknown;
   tracking_coverage_override?: unknown;
+  /** Legacy NULL values are Official; type is orthogonal to live/final status. */
+  game_type?: "official" | "scrimmage" | "test" | string | null;
+  trashed_at?: string | null;
+  trashed_by?: string | null;
+  lifecycle_revision?: number;
 };
 
 export type EventType =

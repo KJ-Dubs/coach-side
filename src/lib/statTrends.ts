@@ -2,9 +2,12 @@ import type { Game, GameEvent, Substitution } from "./types";
 import { aggregatePlayers, aggregateTeam, eventPoints, groupByGame, isFieldGoal, isFreeThrow, isOppEvent, isThreeAttempt, pct, reboundCounts, shotValueOf, type Split } from "./stats";
 import { computeCoverage, type CoverageStatus, type TrackingKey } from "./gameConfig";
 import { isThree } from "./court";
+import { isAnalyticsEligible, type GameEligibilityOptions } from "./gameLifecycle";
+import { addShootingTotals, shootingMetrics, type ShootingTotals } from "./shootingMetrics";
+import { shootingTotalsFromEvents } from "./shootingZones";
 
 export const STAT_METRICS = {
-  PTS: "Points", FG: "FG", "2PT": "2PT", "3PT": "Overall 3PT", FT: "FT",
+  PTS: "Points", FG: "FG", "2PT": "2PT", "3PT": "Overall 3PT", FT: "FT", EFG: "eFG%", TS: "TS%", PPS: "PPS",
   "3PM": "3PT made", "3PA": "3PT attempted",
   MADE: "FG made", MISS: "FG missed", FT_MADE: "FT made", FT_MISS: "FT missed",
   REBOUND: "Rebounds", OREB: "OREB", DREB: "DREB",
@@ -12,7 +15,8 @@ export const STAT_METRICS = {
 } as const;
 export type StatMetric = keyof typeof STAT_METRICS;
 export type StatScope = { playerId?: string; quarter?: number; opponent?: boolean };
-export type StatReading = { count: number; split: Split | null; value: number | null; status: CoverageStatus };
+export type AdvancedShootingMetric = "EFG" | "TS" | "PPS";
+export type StatReading = { count: number; split: Split | null; value: number | null; status: CoverageStatus; shooting?: ShootingTotals; advancedMetric?: AdvancedShootingMetric };
 const category: Partial<Record<StatMetric, TrackingKey>> = {
   REBOUND: "rebounds", OREB: "rebounds", DREB: "rebounds",
   ASSIST: "assists", STEAL: "steals", TURNOVER: "turnovers", BLOCK: "blocks", FOUL: "fouls",
@@ -27,6 +31,9 @@ export function scopedEvents(events: GameEvent[], scope: StatScope = {}) {
 }
 const ratioMetrics: StatMetric[] = ["FG", "2PT", "3PT", "FT"];
 export function isRatioMetric(metric: StatMetric) { return ratioMetrics.includes(metric); }
+export function isAdvancedShootingMetric(metric: StatMetric): metric is AdvancedShootingMetric {
+  return metric === "EFG" || metric === "TS" || metric === "PPS";
+}
 
 /** Coverage is deliberately full-game conservative for quarter selections. */
 export function statReading(game: Game, all: GameEvent[], metric: StatMetric, scope: StatScope = {}): StatReading {
@@ -34,7 +41,7 @@ export function statReading(game: Game, all: GameEvent[], metric: StatMetric, sc
   const normalized = ev.map(e => scope.opponent ? { ...e, event_type: e.event_type.slice(4) } : e);
   const cov = computeCoverage(game, all.filter(e => e.game_id === game.id));
   let key: TrackingKey | undefined = category[metric];
-  if (isRatioMetric(metric) || ["3PM", "3PA", "MADE", "MISS", "FT_MADE", "FT_MISS"].includes(metric)) key = scope.opponent ? "opponent" : "players";
+  if (isRatioMetric(metric) || isAdvancedShootingMetric(metric) || ["3PM", "3PA", "MADE", "MISS", "FT_MADE", "FT_MISS"].includes(metric)) key = scope.opponent ? "opponent" : "players";
   if (scope.opponent) {
     if (["REBOUND", "OREB", "DREB"].includes(metric)) key = "oppRebounds";
     if (metric === "TURNOVER") key = "oppTurnovers";
@@ -43,6 +50,15 @@ export function statReading(game: Game, all: GameEvent[], metric: StatMetric, sc
   let status: CoverageStatus = key ? cov[key].status : "full";
   if (scope.playerId && cov.players.status !== "full") status = cov.players.status === "none" ? "none" : status === "none" ? "none" : "partial";
   if (scope.opponent && ["ASSIST", "STEAL", "BLOCK", "OUT_OF_BOUNDS"].includes(metric)) status = "none";
+  if (isAdvancedShootingMetric(metric)) {
+    const shooting = shootingTotalsFromEvents(normalized);
+    const advanced = shootingMetrics(shooting);
+    const split = { made: advanced.fgMade, att: advanced.fgAttempts };
+    const value = metric === "EFG" ? advanced.efgPct : metric === "TS" ? advanced.tsPct : advanced.pps;
+    if (status === "none" && (advanced.fgAttempts || advanced.ftAttempts)) status = "partial";
+    if (game.status !== "final" && status === "full") status = "partial";
+    return { count: advanced.fgAttempts, split, value: status === "none" ? null : value, status, shooting, advancedMetric: metric };
+  }
   const shots = normalized.filter(e => metric === "FT" ? isFreeThrow(e) : isFieldGoal(e) &&
     (metric === "3PT" ? isThreeAttempt(e) : metric === "2PT" ? shotValueOf(e) === 2 : true));
   const split = isRatioMetric(metric) ? { made: shots.filter(e => e.event_type === "MADE" || e.event_type === "FT_MADE").length, att: shots.length } : null;
@@ -84,10 +100,10 @@ export function shotLocationNotes(events: GameEvent[], scope: StatScope = {}) {
 }
 
 export type TrendRow = { game: Game; reading: StatReading; played: boolean; eligible: boolean };
-export function buildStatTrend(games: Game[], events: GameEvent[], subs: Substitution[], teamId: string, metric: StatMetric, scope: StatScope = {}): TrendRow[] {
+export function buildStatTrend(games: Game[], events: GameEvent[], subs: Substitution[], teamId: string, metric: StatMetric, scope: StatScope = {}, eligibility: GameEligibilityOptions = {}): TrendRow[] {
   const byGame = groupByGame(uniqueEvents(events));
   const bySub = groupByGame(subs);
-  return [...new Map(games.filter(g => g.team_id === teamId && g.status === "final").map(g => [g.id, g])).values()]
+  return [...new Map(games.filter(g => g.team_id === teamId && isAnalyticsEligible(g, eligibility)).map(g => [g.id, g])).values()]
     .sort((a, b) => a.game_date.localeCompare(b.game_date) || a.id.localeCompare(b.id))
     .map(game => {
       const ev = byGame.get(game.id) ?? [];
@@ -100,7 +116,10 @@ export function trendSummary(rows: TrendRow[], excludeGameId?: string) {
   const full = rows.filter(r => r.eligible && r.game.id !== excludeGameId);
   const split = full.some(r => r.reading.split) ? full.reduce((s, r) => ({ made: s.made + (r.reading.split?.made ?? 0), att: s.att + (r.reading.split?.att ?? 0) }), { made: 0, att: 0 }) : null;
   const total = full.reduce((n, r) => n + r.reading.count, 0);
-  return { total, split, average: split ? pct(split) : full.length ? total / full.length : null, games: full.length,
+  const advancedMetric = full.find(r => r.reading.advancedMetric)?.reading.advancedMetric;
+  const advanced = advancedMetric ? shootingMetrics(addShootingTotals(...full.map(r => r.reading.shooting ?? { twoMade: 0, twoAttempts: 0, threeMade: 0, threeAttempts: 0, ftMade: 0, ftAttempts: 0 }))) : null;
+  const advancedAverage = advancedMetric === "EFG" ? advanced?.efgPct : advancedMetric === "TS" ? advanced?.tsPct : advancedMetric === "PPS" ? advanced?.pps : undefined;
+  return { total, split, average: advancedAverage !== undefined ? advancedAverage : split ? pct(split) : full.length ? total / full.length : null, games: full.length,
     excluded: rows.filter(r => r.game.id !== excludeGameId && !r.eligible).length };
 }
 

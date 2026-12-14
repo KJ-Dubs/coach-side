@@ -2092,6 +2092,7 @@ export type Database = {
           created_at: string
           created_by: string
           game_id: string
+          include_scrimmages: boolean
           include_season_stats: boolean
           token: string
         }
@@ -2100,6 +2101,7 @@ export type Database = {
           created_at?: string
           created_by: string
           game_id: string
+          include_scrimmages?: boolean
           include_season_stats?: boolean
           token: string
         }
@@ -2107,6 +2109,7 @@ export type Database = {
           created_at?: string
           created_by?: string
           game_id?: string
+          include_scrimmages?: boolean
           include_season_stats?: boolean
           token?: string
         }
@@ -2126,8 +2129,10 @@ export type Database = {
           created_at: string
           ended_at: string | null
           game_date: string
+          game_type: string
           home_away: string
           id: string
+          lifecycle_revision: number
           opp_score: number
           opponent: string
           overtime_minutes: number
@@ -2142,6 +2147,8 @@ export type Database = {
           team_score: number
           tracking_coverage_override: Json | null
           tracking_history: NonNullable<Json>
+          trashed_at: string | null
+          trashed_by: string | null
         }
         ComputedFields: never
         Insert: {
@@ -2149,8 +2156,10 @@ export type Database = {
           created_at?: string
           ended_at?: string | null
           game_date?: string
+          game_type?: string
           home_away?: string
           id?: string
+          lifecycle_revision?: number
           opp_score?: number
           opponent: string
           overtime_minutes?: number
@@ -2165,14 +2174,18 @@ export type Database = {
           team_score?: number
           tracking_coverage_override?: Json | null
           tracking_history?: NonNullable<Json>
+          trashed_at?: string | null
+          trashed_by?: string | null
         }
         Update: {
           clock_seconds?: number
           created_at?: string
           ended_at?: string | null
           game_date?: string
+          game_type?: string
           home_away?: string
           id?: string
+          lifecycle_revision?: number
           opp_score?: number
           opponent?: string
           overtime_minutes?: number
@@ -2187,6 +2200,8 @@ export type Database = {
           team_score?: number
           tracking_coverage_override?: Json | null
           tracking_history?: NonNullable<Json>
+          trashed_at?: string | null
+          trashed_by?: string | null
         }
         Relationships: [
           {
@@ -4236,6 +4251,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: boolean
       }
+      apply_game_queue_op: {
+        Args: { _expected_revision?: number; _kind: string; _payload: Json }
+        Returns: Json
+      }
       billing_enforced: { Args: Record<PropertyKey, never>; Returns: boolean }
       can_post_conversation: { Args: { _conv: string }; Returns: boolean }
       can_read_conversation: { Args: { _conv: string }; Returns: boolean }
@@ -4490,9 +4509,17 @@ export type Database = {
         Args: { _follow: boolean; _username: string }
         Returns: undefined
       }
+      set_game_lifecycle: {
+        Args: { _action: string; _game: string; _game_type?: string }
+        Returns: boolean
+      }
       set_game_share: {
         Args: { _action: string; _game: string }
         Returns: string
+      }
+      set_game_share_scrimmages: {
+        Args: { _game: string; _include: boolean }
+        Returns: boolean
       }
       set_game_share_season: {
         Args: { _game: string; _include: boolean }

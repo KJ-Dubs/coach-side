@@ -630,11 +630,8 @@ export function lineupStats(
     for (const e of ev) {
       const t = absoluteSeconds(g, e.quarter, e.clock_seconds);
       if (!segs.some((s) => t >= s.start && t <= s.end)) continue;
-      if (e.event_type === "OPP_SCORE") {
-        line.oppPts += e.points || 0;
-        continue;
-      }
-      line.pts += e.points || 0;
+      if (isOppEvent(e)) line.oppPts += eventPoints(e);
+      else line.pts += eventPoints(e);
       if (e.event_type === "REBOUND") line.reb++;
       if (e.event_type === "ASSIST") line.ast++;
       if (e.event_type === "STEAL") line.stl++;
