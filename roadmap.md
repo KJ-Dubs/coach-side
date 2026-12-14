@@ -25,9 +25,18 @@
 - [x] Run focused/full tests, typecheck, build and responsive browser verification
 - [x] Commit all completed changes without publishing; document any remaining limitations
 
+# Canonical 17-Zone Heatmap Replacement
+
+- [x] Audit actual GameDay court geometry, stored near/far coordinates, and report comparison context
+- [x] Replace rendering and classification with one non-overlapping normalized 17-region partition
+- [x] Add discrepancy reporting, accessible zone selection, and noninteractive volume/shot overlays
+- [x] Keep single-game reports current-game-only and reuse comparison UX for broader context
+- [x] Test full-court coverage, symmetry, boundaries, labels, near/far examples, overlays, and all selectors
+- [x] Run full tests/typecheck/build and mobile/desktop browser geometry verification; commit without publishing
+
 ## Remaining follow-ups
 
 - [ ] Add advanced shooting metrics and zone details to the existing legacy PDF layout
 - [ ] Extend zone panels to Locker Room and additional profile surfaces; public season currently uses advanced trend metrics rather than a zone heatmap
 - [ ] Run optional live RLS integration tests when test database credentials are available (16 tests currently skip)
-- [ ] Repeat visual checks on a populated real report/native device; automated browser verification used a temporary test user and local Test Mode only
+- [ ] Repeat visual checks on a physical native device; browser checks used a temporary test user with read-only Stats and game-report fixtures

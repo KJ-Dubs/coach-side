@@ -134,6 +134,7 @@ function teamSummary(games: Game[], byGame: Map<string, GameEvent[]>) {
       efg_pct: r1(spatial.metrics.efgPct), ts_pct: r1(spatial.metrics.tsPct), pps: r2(spatial.metrics.pps), ts_coefficient: 0.475, ts_convention: "High-school approximation" },
     zone_efficiency: rankShootingZones(spatial).slice(0, 17).map((zone) => ({ zone: zone.zone, label: zone.label, pps: r2(zone.metrics.pps), efg_pct: r1(zone.metrics.efgPct), fg_pct: r1(zone.metrics.fgPct), made: zone.metrics.fgMade, attempts: zone.metrics.fgAttempts, attempt_share_pct: r1(zone.attemptShare), low_sample: zone.lowSample })),
     located_shot_attempts: spatial.locatedAttempts, invalid_shot_locations: spatial.invalidAttempts, location_coverage_pct: r1(spatial.locationCoverage),
+    location_value_discrepancies: spatial.locationValueDiscrepancies,
     counting,
     rebounds: { total: reb.total, offensive: reb.offensive, defensive: reb.defensive },
     assist_turnover_ratio: both && to ? r2(ast / to) : null,
@@ -163,7 +164,7 @@ function opponentSummary(games: Game[], byGame: Map<string, GameEvent[]>) {
 }
 
 export const CONVENTIONS =
-  "Only finalized, non-trashed Official games count by default; finalized Scrimmages are included only when explicitly requested, and Test games never count. Percentages are weighted (total makes / total attempts), never averaged. eFG=(FGM+0.5*3PM)/FGA; TS uses the labeled 0.475 high-school approximation; PPS is field-goal points/FGA. Zone rankings require 10 attempts by default. per_game uses only fully tracked games; null means not tracked (not zero). Own-team rebounds not marked offensive count as defensive. Shot zones are location-based; unlocated shots remain in global shooting but not spatial denominators.";
+  "Only finalized, non-trashed Official games count by default; finalized Scrimmages are included only when explicitly requested, and Test games never count. Percentages are weighted (total makes / total attempts), never averaged. eFG=(FGM+0.5*3PM)/FGA; TS uses the labeled 0.475 high-school approximation; PPS is field-goal points/FGA. Zone rankings require 10 attempts by default. per_game uses only fully tracked games; null means not tracked (not zero). Own-team rebounds not marked offensive count as defensive. Shot zones come only from the canonical physical court mesh; recorded/corrected 2PT/3PT values always control scoring and zone PPS/eFG, with location/value mismatches reported separately. Unlocated shots remain in global shooting but not spatial denominators.";
 
 /** Team + opponent stats, optional last-N vs earlier comparison and per-game trend rows. */
 export function teamStats(bundle: StatsBundle, range: GameRange = {}, compareLastN?: number | null) {

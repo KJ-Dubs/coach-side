@@ -363,7 +363,7 @@ function ReviewPage() {
         ))}
       </Panel>
 
-      {game.data ? <ShootingHeatmap games={[game.data]} events={events} players={roster} defaultGameId={game.data.id} title="Game shooting zones" /> : null}
+      {game.data ? <ShootingHeatmap games={[game.data]} events={opponentScope ? [] : filtered} defaultGameId={game.data.id} title="Game shooting zones" /> : null}
       {game.data && trendMetric ? <StatTrendSheet teamId={game.data.team_id} metric={trendMetric} scope={statScope}
         scopeLabel={opponentScope ? "Opponent · team-level" : playerFilter === "ALL" ? "Whole team" : `Player ${jersey(playerFilter)}`}
         currentGame={game.data} currentEvents={events} currentSubs={subsQ.data ?? []}
@@ -442,7 +442,7 @@ function ReviewPage() {
               </BubbleButton>) : null}
           </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {game.data ? (["3PT", "2PT", "FG", "FT"] as StatMetric[]).map(t => <BubbleButton key={t} tone={t === "3PT" ? "grape" : "neutral"} className="min-w-0 flex-col rounded-xl py-3" onClick={() => setTrendMetric(t)} aria-label={`${STAT_METRICS[t]} comparison`}>
+            {game.data ? (["3PT", "2PT", "FG", "FT", "EFG", "TS", "PPS"] as StatMetric[]).map(t => <BubbleButton key={t} tone={t === "3PT" ? "grape" : "neutral"} className="min-w-0 flex-col rounded-xl py-3" onClick={() => setTrendMetric(t)} aria-label={`${STAT_METRICS[t]} comparison`}>
               <span className="text-xs">{STAT_METRICS[t]}</span><span className="text-sm font-black">{eventsQ.isPending ? "…" : game.data ? formatStatReading(statReading(game.data, events, t, statScope)) : "—"}</span>
               <span className="flex items-center gap-1 text-xs"><ChartNoAxesCombined className="h-3.5 w-3.5" />Compare</span>
             </BubbleButton>) : null}

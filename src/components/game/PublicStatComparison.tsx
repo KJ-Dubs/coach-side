@@ -18,7 +18,7 @@ export function PublicStatComparison({ token, report, metric, scope, scopeLabel,
   });
   return <StatTrendPresentation rows={rows} metric={metric} scope={scope} scopeLabel={scopeLabel}
     selected={report.game} current={statReading(report.game, report.events, metric, scope)}
-    privateLinks={false} onClose={onClose} onResetPeriod={onResetPeriod}
+    privateLinks={false} includeScrimmages={report.includeScrimmages === true} onClose={onClose} onResetPeriod={onResetPeriod}
     loading={allowed && history.isPending} failed={allowed && history.isError} retry={() => void history.refetch()}
     unavailable={!allowed ? scope.playerId ? "Individual player season history is not shared. Current-game stats only." : "Season statistics are not shared for this link. Current-game stats only."
       : history.data === null ? "Season statistics are no longer shared or this link has been disabled." : undefined} />;

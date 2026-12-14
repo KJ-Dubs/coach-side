@@ -165,7 +165,7 @@ function PublicReport() {
           <span className="flex items-center gap-1 text-xs"><ChartNoAxesCombined className="h-3.5 w-3.5" />Compare</span>
         </BubbleButton>)}
       </div>
-      <ShootingHeatmap games={[game]} events={events} players={players} defaultGameId={game.id} title="Shared game shooting zones" />
+      <ShootingHeatmap games={[game]} events={opponent ? [] : filtered} defaultGameId={game.id} title="Shared game shooting zones" />
       {metric ? <PublicStatComparison token={token} report={report} metric={metric} scope={scope} scopeLabel={scopeLabel} onClose={() => setMetric(null)} onResetPeriod={() => setQ("ALL")} /> : null}
       <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Panel className="flex min-w-0 flex-col gap-2 overflow-hidden">

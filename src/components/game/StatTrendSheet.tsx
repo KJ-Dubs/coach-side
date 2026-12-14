@@ -22,7 +22,8 @@ type Props = {
   onClose: () => void; onResetPeriod?: (() => void) | undefined;
 };
 export function StatTrendSheet({ teamId, metric, scope = {}, scopeLabel = "Whole team", currentGame, currentEvents = [], currentSubs = [], onClose, onResetPeriod }: Props) {
-  const bundle = useQuery({ queryKey: ["season-bundle", "final", teamId], queryFn: () => fetchSeasonBundle({ finalOnly: true, teamId }), staleTime: 0 });
+  const [includeScrimmages, setIncludeScrimmages] = useState(false);
+  const bundle = useQuery({ queryKey: ["season-bundle", "final", teamId, includeScrimmages], queryFn: () => fetchSeasonBundle({ finalOnly: true, teamId, includeScrimmages }), staleTime: 0 });
   // Replace selected-game server rows, never append pending/cached copies twice.
   const rows = useMemo(() => {
     const games = bundle.data?.games ?? [];
@@ -31,11 +32,12 @@ export function StatTrendSheet({ teamId, metric, scope = {}, scopeLabel = "Whole
     return buildStatTrend(currentGame ? [...games.filter(g => g.id !== currentGame.id), currentGame] : games,
       currentGame ? [...events.filter(e => e.game_id !== currentGame.id), ...currentEvents] : events,
       currentGame ? [...subs.filter(s => s.game_id !== currentGame.id), ...currentSubs] : subs,
-      teamId, metric, { ...(scope.playerId ? { playerId: scope.playerId } : {}), opponent: !!scope.opponent });
-  }, [bundle.data, currentGame, currentEvents, currentSubs, teamId, metric, scope.playerId, scope.opponent]);
+      teamId, metric, { ...(scope.playerId ? { playerId: scope.playerId } : {}), opponent: !!scope.opponent }, { includeScrimmages });
+  }, [bundle.data, currentGame, currentEvents, currentSubs, teamId, metric, scope.playerId, scope.opponent, includeScrimmages]);
   const selected = currentGame ?? rows.at(-1)?.game;
   const current = currentGame ? statReading(currentGame, currentEvents, metric, scope) : rows.at(-1)?.played ? rows.at(-1)?.reading : undefined;
   return <StatTrendPresentation rows={rows} metric={metric} scope={scope} scopeLabel={scopeLabel}
+    includeScrimmages={includeScrimmages} onIncludeScrimmagesChange={setIncludeScrimmages}
     selected={selected} current={current} selectedLabel={currentGame ? "Selected" : "Latest"}
     loading={bundle.isPending} failed={bundle.isError} retry={() => void bundle.refetch()}
     onClose={onClose} onResetPeriod={onResetPeriod} />;
@@ -43,8 +45,9 @@ export function StatTrendSheet({ teamId, metric, scope = {}, scopeLabel = "Whole
 
 export function StatTrendPresentation({ rows, metric, scope = {}, scopeLabel = "Whole team", selected, current,
   selectedLabel = "Selected", loading = false, failed = false, retry, onClose, onResetPeriod,
-  privateLinks = true, unavailable }: {
+  privateLinks = true, unavailable, includeScrimmages = false, onIncludeScrimmagesChange }: {
   rows: TrendRow[]; metric: StatMetric; scope?: StatScope; scopeLabel?: string;
+  includeScrimmages?: boolean; onIncludeScrimmagesChange?: ((include: boolean) => void) | undefined;
   selected?: Game | undefined; current?: StatReading | undefined; selectedLabel?: string;
   loading?: boolean; failed?: boolean; retry?: (() => void) | undefined;
   onClose: () => void; onResetPeriod?: (() => void) | undefined; privateLinks?: boolean; unavailable?: string | undefined;
@@ -78,7 +81,7 @@ export function StatTrendPresentation({ rows, metric, scope = {}, scopeLabel = "
     <SheetContent side="bottom" className="mx-auto max-h-[88dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl p-3 pb-6 sm:p-5">
       <SheetHeader className="mb-3 pr-7">
         <SheetTitle className="rounded-xl border border-border bg-surface-2 px-3 py-2">{STAT_METRICS[metric]} · Comparison</SheetTitle>
-        <SheetDescription className="rounded-xl border border-border px-3 py-2">{scopeLabel} · Same team / season · Final games only</SheetDescription>
+        <SheetDescription className="rounded-xl border border-border px-3 py-2">{scopeLabel} · Same team / season · Final games only{includeScrimmages ? " · Scrimmages included" : ""}</SheetDescription>
       </SheetHeader>
       <div className="mb-3 flex flex-wrap gap-2">
         <Pill tone="grape">{selected ? `${selectedLabel} game · ${selected.opponent}` : "No final games"}: {current ? formatStatReading(current) : "—"}</Pill>
@@ -97,6 +100,7 @@ export function StatTrendPresentation({ rows, metric, scope = {}, scopeLabel = "
           {current?.value != null && current.status === "full" && baseline.average !== null && scope.quarter === undefined ? <Pill tone="grape">Latest vs prior average: {current.value - baseline.average >= 0 ? "+" : ""}{(current.value - baseline.average).toFixed(1)}{percentMetric ? " percentage points" : ""}</Pill> : null}
           <BubbleButton size="sm" tone={range === "all" ? "grape" : "neutral"} onClick={() => setRange("all")}>All season</BubbleButton>
           <BubbleButton size="sm" tone={range === "five" ? "grape" : "neutral"} onClick={() => { setRange("five"); setCumulative(false); }}>Last 5</BubbleButton>
+          {onIncludeScrimmagesChange ? <BubbleButton size="sm" tone={includeScrimmages ? "flame" : "neutral"} aria-pressed={includeScrimmages} onClick={() => onIncludeScrimmagesChange(!includeScrimmages)}>Scrimmages {includeScrimmages ? "included" : "excluded"}</BubbleButton> : includeScrimmages ? <Pill tone="flame">Scrimmages included by link consent</Pill> : null}
           {!ratioLike ? <BubbleButton size="sm" tone={cumulative ? "flame" : "neutral"} onClick={() => { setCumulative(c => !c); setRange("all"); }}>Season cumulative</BubbleButton> : null}
         </div>
         <div className="mb-3 rounded-xl border border-border bg-surface-2 p-2">
