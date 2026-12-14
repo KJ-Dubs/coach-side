@@ -6,7 +6,7 @@ import { PORTRAIT_COURT, portraitToSvg, SHOOTING_ZONE_GEOMETRY, type CourtPoint 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatShootingValue, shootingHeatBand, TS_CONVENTIONS, type ShootingMetricKey } from "@/lib/shootingMetrics";
 import { isFieldGoal } from "@/lib/stats";
-import { buildShootingAnalytics, rankShootingZones, shootingEventsForScope, storedToPortrait, validStoredCoordinate, type ShootingAnalytics, type ShootingZoneId } from "@/lib/shootingZones";
+import { buildShootingAnalytics, formatLocationCoverage, rankAllShootingZones, shootingEventsForScope, storedToPortrait, validStoredCoordinate, type ShootingAnalytics, type ShootingZoneId } from "@/lib/shootingZones";
 import type { Game, GameEvent, Player } from "@/lib/types";
 
 const C = PORTRAIT_COURT;
@@ -68,7 +68,6 @@ export function ShootingHeatmap({
   const [selectedZone, setSelectedZone] = useState<ShootingZoneId | null>(null);
   const [volume, setVolume] = useState(false);
   const [shotsVisible, setShotsVisible] = useState(false);
-  const [minimumAttempts, setMinimumAttempts] = useState(10);
   const chartId = useId();
 
   const finalGames = useMemo(() => games.filter((game) => game.status === "final" && !game.trashed_at), [games]);
@@ -96,7 +95,9 @@ export function ShootingHeatmap({
     if (selectedPlayerIds === undefined && playerId !== "ALL" && !players.some((player) => player.id === playerId)) setPlayerId("ALL");
   }, [players, playerId, selectedPlayerIds]);
   const analytics = useMemo(() => buildShootingAnalytics(scopedEvents, TS_CONVENTIONS.high_school), [scopedEvents]);
-  const rankings = useMemo(() => rankShootingZones(analytics, metric, minimumAttempts), [analytics, metric, minimumAttempts]);
+  const rankings = useMemo(() => rankAllShootingZones(analytics, metric), [analytics, metric]);
+  const unlocatedCount = analytics.unlocatedAttempts + analytics.invalidAttempts;
+  const coverageText = formatLocationCoverage(analytics.locatedAttempts, analytics.locatedAttempts + unlocatedCount);
   const selected = selectedZone ? analytics.zones.find((zone) => zone.zone === selectedZone) ?? null : null;
   const partialLocationGames = selectedGames.filter((game) => computeCoverage(game, events.filter((event) => event.game_id === game.id)).shotLocations.status !== "full").length;
   const formatMetric = (value: number | null) => metric === "pps" ? formatShootingValue(value, 2) : formatShootingValue(value, 0, "%");
@@ -131,8 +132,7 @@ export function ShootingHeatmap({
 
       <ShootingMetricTiles analytics={analytics} />
       <div className="flex flex-wrap gap-2">
-        <Pill tone="grape">Both baskets combined</Pill>
-        <Pill tone="muted">Located {analytics.locatedAttempts}/{analytics.metrics.fgAttempts} FGA</Pill>
+        <Pill tone="grape" data-testid="basket-count-summary">Both baskets: {analytics.nearAttempts} near + {analytics.farAttempts} far{unlocatedCount ? ` · ${unlocatedCount} unlocated` : ""} = {analytics.metrics.fgAttempts} FGA</Pill>
         <details className="group rounded-full border border-border bg-surface-2/70 px-3 py-1 text-xs font-semibold open:rounded-2xl" data-testid="shot-reconciliation">
           <summary className="cursor-pointer list-none">Shot count breakdown</summary>
           <div className="mt-1 flex flex-wrap gap-1.5 pb-1">
@@ -143,7 +143,7 @@ export function ShootingHeatmap({
             <Pill tone="muted">Unlocated/invalid {analytics.unlocatedAttempts + analytics.invalidAttempts}</Pill>
           </div>
         </details>
-        {analytics.locationCoverage !== null ? <Pill tone={analytics.locationCoverage < 100 ? "flame" : "muted"}>Location coverage {analytics.locationCoverage.toFixed(0)}%</Pill> : null}
+        {coverageText ? <Pill tone={unlocatedCount ? "flame" : "muted"} data-testid="location-coverage">Location coverage {coverageText} · {analytics.locatedAttempts}/{analytics.locatedAttempts + unlocatedCount}</Pill> : null}
         {analytics.locationValueDiscrepancies ? <Pill tone="flame">{analytics.locationValueDiscrepancies} location/value discrepancies · recorded values used</Pill> : null}
         {partialLocationGames ? <Pill tone="flame">Location tracking incomplete in {partialLocationGames} games</Pill> : null}
       </div>
@@ -218,10 +218,10 @@ export function ShootingHeatmap({
 
         <div className="flex min-w-0 flex-col gap-2">
           <div className="rounded-2xl border border-border bg-surface-2/60 p-3">
-            <div className="mb-2 flex flex-wrap items-center gap-2"><Label>Efficiency ranking</Label><label className="flex items-center gap-2 rounded-full border border-border px-2 py-1 text-xs font-bold">Min attempts<input aria-label="Minimum zone attempts" type="number" min={0} value={minimumAttempts} onChange={(event) => setMinimumAttempts(Math.max(0, Number(event.target.value)))} className="w-14 rounded-md border border-input bg-surface px-1 py-1 text-center" /></label></div>
-            <div className="flex flex-col gap-1.5">
-              {rankings.slice(0, 8).map((zone, index) => <BubbleButton key={zone.zone} size="sm" tone={selectedZone === zone.zone ? "grape" : "neutral"} className="justify-between" onClick={() => setSelectedZone(zone.zone)}><span>#{index + 1} {zone.label}</span><span>{formatMetric(zone.metrics[metric])} · {zone.metrics.fgMade}/{zone.metrics.fgAttempts} · {zone.attemptShare.toFixed(0)}% vol</span></BubbleButton>)}
-              {!rankings.length ? <Pill tone="muted">No zones meet {minimumAttempts} attempts</Pill> : null}
+            <div className="mb-2 flex flex-wrap items-center gap-2"><Label>Efficiency ranking · all 17 zones</Label></div>
+            <div className="flex flex-col gap-1.5" data-testid="zone-ranking">
+              {rankings.ranked.map((zone, index) => <BubbleButton key={zone.zone} size="sm" tone={selectedZone === zone.zone ? "grape" : "neutral"} className="justify-between gap-2" onClick={() => setSelectedZone(zone.zone)}><span className="min-w-0 truncate">#{index + 1} {zone.label}{zone.metrics.fgAttempts < 5 ? <span className="ml-1 rounded-full border border-border px-1.5 text-[10px]">small sample</span> : null}</span><span className="shrink-0">{formatMetric(zone.metrics[metric])} · {zone.metrics.fgMade}/{zone.metrics.fgAttempts} · {zone.attemptShare.toFixed(0)}% vol</span></BubbleButton>)}
+              {rankings.unattempted.map((zone) => <BubbleButton key={zone.zone} size="sm" tone={selectedZone === zone.zone ? "grape" : "neutral"} className="justify-between gap-2 opacity-80" onClick={() => setSelectedZone(zone.zone)}><span className="min-w-0 truncate">— {zone.label}</span><span className="shrink-0">N/A · 0/0</span></BubbleButton>)}
             </div>
           </div>
         </div>

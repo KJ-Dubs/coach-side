@@ -173,6 +173,23 @@ export function buildShootingAnalytics(
   };
 }
 
+/** All canonical zones for display: attempted zones ranked by metric (0% included), then zero-attempt zones (N/A) last. */
+export function rankAllShootingZones(analytics: ShootingAnalytics, metric: ShootingMetricKey = "pps"): { ranked: ZoneShooting[]; unattempted: ZoneShooting[] } {
+  const ranked = analytics.zones
+    .filter((zone) => zone.metrics.fgAttempts > 0)
+    .sort((a, b) => (b.metrics[metric] ?? 0) - (a.metrics[metric] ?? 0) || b.metrics.fgAttempts - a.metrics.fgAttempts || a.zone.localeCompare(b.zone));
+  const unattempted = analytics.zones.filter((zone) => zone.metrics.fgAttempts === 0);
+  return { ranked, unattempted };
+}
+
+/** Location coverage text with one decimal; never rounds up to 100% unless every attempt is located. */
+export function formatLocationCoverage(located: number, total: number): string | null {
+  if (total <= 0) return null;
+  if (located >= total) return "100%";
+  const pct = Math.round((located / total) * 1000) / 10;
+  return `${Math.min(pct, 99.9).toFixed(1)}%`;
+}
+
 export function rankShootingZones(
   analytics: ShootingAnalytics,
   metric: ShootingMetricKey = "pps",

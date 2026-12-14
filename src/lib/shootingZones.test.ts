@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isThreePointZone, SHOOTING_ZONE_GEOMETRY } from "./shootingGeometry";
-import { buildShootingAnalytics, foldToNearBasket, LEGACY_ZONE_GROUP, shootingZoneForEvent, rankShootingZones, SHOOTING_ZONE_IDS, shootingEventsForScope, shootingZoneForPoint, storedToPortrait } from "./shootingZones";
+import { buildShootingAnalytics, foldToNearBasket, formatLocationCoverage, rankAllShootingZones, LEGACY_ZONE_GROUP, shootingZoneForEvent, rankShootingZones, SHOOTING_ZONE_IDS, shootingEventsForScope, shootingZoneForPoint, storedToPortrait } from "./shootingZones";
 import { shotValueOf } from "./stats";
 import type { GameEvent } from "./types";
 
@@ -209,3 +209,27 @@ describe("both-basket reconciliation", () => {
     expect(a.nearAttempts + a.farAttempts).toBe(2400);
   });
 });
+
+describe("full zone ranking display", () => {
+  it("lists all 17 zones: attempted ranked (0% included), zero-attempt zones last", () => {
+    const events = [
+      ...Array.from({ length: 3 }, (_, i) => shot(`r${i}`, { x: 8 / 47, y: 25 / 50, event_type: "MADE", points: 2 })),
+      shot("m1", { x: 8 / 47, y: 25 / 50, event_type: "MISS", points: 0 }),
+      shot("c1", { x: 3 / 47, y: 2 / 50, event_type: "MISS", points: 0 }),
+    ];
+    const { ranked, unattempted } = rankAllShootingZones(buildShootingAnalytics(events), "pps");
+    expect(ranked.length + unattempted.length).toBe(17);
+    expect(ranked).toHaveLength(2);
+    expect(ranked[0]?.metrics.fgMade).toBe(3);
+    expect(ranked[1]?.metrics.fgMade).toBe(0);
+    expect(ranked[1]?.metrics.fgAttempts).toBe(1);
+    expect(unattempted.every((z) => z.metrics.fgAttempts === 0)).toBe(true);
+  });
+  it("never rounds partial location coverage up to 100%", () => {
+    expect(formatLocationCoverage(796, 797)).toBe("99.9%");
+    expect(formatLocationCoverage(797, 797)).toBe("100%");
+    expect(formatLocationCoverage(9999, 10000)).toBe("99.9%");
+    expect(formatLocationCoverage(0, 0)).toBeNull();
+  });
+});
+
