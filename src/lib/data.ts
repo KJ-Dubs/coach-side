@@ -71,7 +71,7 @@ export async function fetchPlayers(teamId: string): Promise<Player[]> {
 
 export async function fetchAllPlayers(): Promise<Player[]> {
   const rows = await fetchAll<Player>((from, to) =>
-    supabase.from("players").select("*").order("created_at").range(from, to),
+    supabase.from("players").select("*").order("created_at").order("id").range(from, to),
   );
   return sortPlayers(rows);
 }
@@ -101,6 +101,7 @@ export async function fetchEvents(gameId: string): Promise<GameEvent[]> {
       .select("*")
       .eq("game_id", gameId)
       .order("created_at")
+      .order("id")
       .range(from, to),
   );
 }
@@ -112,6 +113,7 @@ export async function fetchSubs(gameId: string): Promise<Substitution[]> {
       .select("*")
       .eq("game_id", gameId)
       .order("created_at")
+      .order("id")
       .range(from, to),
   );
 }
@@ -127,6 +129,7 @@ export async function fetchEventsForGames(gameIds: string[]): Promise<GameEvent[
         .select("*")
         .in("game_id", ids)
         .order("created_at")
+        .order("id")
         .range(from, to),
     );
     out.push(...rows);
@@ -144,6 +147,7 @@ export async function fetchSubsForGames(gameIds: string[]): Promise<Substitution
         .select("*")
         .in("game_id", ids)
         .order("created_at")
+        .order("id")
         .range(from, to),
     );
     out.push(...rows);
@@ -163,7 +167,7 @@ export async function fetchSeasonBundle(
 ): Promise<SeasonBundle> {
   const all = opts?.teamId
     ? await fetchAll<Game>((from, to) =>
-        supabase.from("games").select("*").eq("team_id", opts.teamId as string).order("game_date").range(from, to),
+        supabase.from("games").select("*").eq("team_id", opts.teamId as string).order("game_date").order("id").range(from, to),
       )
     : await fetchGames();
   // History explicitly requests every row, including Trash. Every aggregate

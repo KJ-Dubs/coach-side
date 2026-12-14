@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isThreePointZone, SHOOTING_ZONE_GEOMETRY } from "./shootingGeometry";
-import { buildShootingAnalytics, rankShootingZones, SHOOTING_ZONE_IDS, shootingEventsForScope, shootingZoneForPoint, storedToPortrait } from "./shootingZones";
+import { buildShootingAnalytics, foldToNearBasket, LEGACY_ZONE_GROUP, shootingZoneForEvent, rankShootingZones, SHOOTING_ZONE_IDS, shootingEventsForScope, shootingZoneForPoint, storedToPortrait } from "./shootingZones";
 import { shotValueOf } from "./stats";
 import type { GameEvent } from "./types";
 
@@ -149,5 +149,63 @@ describe("17-zone shooting classification", () => {
     expect(at(7.2, 22, 3)).toBe("wing3_left");
     expect(at(25, 27.8, 3)).toBe("front3");
     expect(at(25, 38.5, 3)).toBe("deep3");
+  });
+});
+
+describe("both-basket reconciliation", () => {
+  const near = [
+    { x: 4 / 47, y: 25 / 50 },    // rim
+    { x: 3 / 47, y: 2.5 / 50 },   // left corner 3
+    { x: 22 / 47, y: 8 / 50 },    // left wing 3
+  ];
+  const mirror = (p: { x: number; y: number }) => ({ x: 2 - p.x, y: 1 - p.y });
+  const events: GameEvent[] = [
+    ...near.map((p, i) => shot(`n${i}`, { ...p, event_type: "MADE", points: shotValueOf(shot("t", p)) })),
+    ...near.map((p, i) => shot(`f${i}`, { ...mirror(p), event_type: i === 0 ? "MADE" : "MISS" })),
+    shot("unlocated", { event_type: "MADE", points: 3, result: "3PT" }),
+    shot("invalid", { x: 2.4, y: 0.5 }),
+    shot("rebound", { event_type: "REBOUND", x: 1.5, y: 0.5 }),
+    shot("opp", { event_type: "OPP_MADE", x: 0.1, y: 0.5 }),
+    shot("ft", { event_type: "FT_MADE", points: 1 }),
+  ];
+
+  it("far shots land in the same zones as their near mirror", () => {
+    near.forEach((p) => expect(shootingZoneForEvent(shot("f", { ...mirror(p), event_type: "MADE" }))).toBe(shootingZoneForEvent(shot("n", { ...p, event_type: "MADE" }))));
+    near.forEach((p) => expect(foldToNearBasket(mirror(p).x, mirror(p).y).x).toBeCloseTo(p.x));
+  });
+
+  it("near + far = located; overall FGA includes unlocated; no duplicates", () => {
+    const scoped = shootingEventsForScope([...events, events[0]!], new Set(["game"]));
+    const a = buildShootingAnalytics(scoped);
+    expect(a.nearAttempts).toBe(3);
+    expect(a.farAttempts).toBe(3);
+    expect(a.locatedAttempts).toBe(6);
+    expect(a.unlocatedAttempts + a.invalidAttempts).toBe(2);
+    expect(a.metrics.fgAttempts).toBe(8);
+    expect(a.metrics.fgMade).toBe(5);
+    const zoneAtt = a.zones.reduce((n, z) => n + z.totals.twoAttempts + z.totals.threeAttempts, 0);
+    expect(zoneAtt).toBe(a.locatedAttempts);
+  });
+
+  it("weights combined totals rather than averaging percentages", () => {
+    const many = [
+      ...Array.from({ length: 9 }, (_, i) => shot(`a${i}`, { x: 0.05, y: 0.5, event_type: "MISS" })),
+      shot("a-made", { x: 0.05, y: 0.5, event_type: "MADE", points: 2 }),
+      shot("b-made", { x: 1.95, y: 0.5, event_type: "MADE", points: 2 }),
+    ];
+    expect(buildShootingAnalytics(many).metrics.fgPct).toBeCloseTo((2 / 11) * 100);
+  });
+
+  it("legacy chips group every canonical zone and keep totals", () => {
+    expect(new Set(SHOOTING_ZONE_IDS.map((z) => LEGACY_ZONE_GROUP[z])).size).toBe(7);
+    const grouped = events.map(shootingZoneForEvent).filter(Boolean).length;
+    expect(grouped).toBe(buildShootingAnalytics(events).locatedAttempts);
+  });
+
+  it("handles > 1000 scoped shots across games without loss", () => {
+    const big = Array.from({ length: 2400 }, (_, i) => shot(`b${i}`, { game_id: `g${i % 12}`, x: i % 2 ? 1.9 : 0.1, y: 0.5, created_at: "2026-12-14T00:00:00Z" }));
+    const a = buildShootingAnalytics(shootingEventsForScope(big, new Set(Array.from({ length: 12 }, (_, i) => `g${i}`))));
+    expect(a.metrics.fgAttempts).toBe(2400);
+    expect(a.nearAttempts + a.farAttempts).toBe(2400);
   });
 });

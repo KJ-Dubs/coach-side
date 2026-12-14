@@ -131,8 +131,18 @@ export function ShootingHeatmap({
 
       <ShootingMetricTiles analytics={analytics} />
       <div className="flex flex-wrap gap-2">
+        <Pill tone="grape">Both baskets combined</Pill>
         <Pill tone="muted">Located {analytics.locatedAttempts}/{analytics.metrics.fgAttempts} FGA</Pill>
-        <Pill tone="muted">Unlocated {analytics.unlocatedAttempts + analytics.invalidAttempts}</Pill>
+        <details className="group rounded-full border border-border bg-surface-2/70 px-3 py-1 text-xs font-semibold open:rounded-2xl" data-testid="shot-reconciliation">
+          <summary className="cursor-pointer list-none">Shot count breakdown</summary>
+          <div className="mt-1 flex flex-wrap gap-1.5 pb-1">
+            <Pill tone="muted">Total FGA {analytics.metrics.fgAttempts}</Pill>
+            <Pill tone="muted">Near basket {analytics.nearAttempts}</Pill>
+            <Pill tone="muted">Far basket {analytics.farAttempts}</Pill>
+            <Pill tone="muted">Located {analytics.locatedAttempts}</Pill>
+            <Pill tone="muted">Unlocated/invalid {analytics.unlocatedAttempts + analytics.invalidAttempts}</Pill>
+          </div>
+        </details>
         {analytics.locationCoverage !== null ? <Pill tone={analytics.locationCoverage < 100 ? "flame" : "muted"}>Location coverage {analytics.locationCoverage.toFixed(0)}%</Pill> : null}
         {analytics.locationValueDiscrepancies ? <Pill tone="flame">{analytics.locationValueDiscrepancies} location/value discrepancies · recorded values used</Pill> : null}
         {partialLocationGames ? <Pill tone="flame">Location tracking incomplete in {partialLocationGames} games</Pill> : null}

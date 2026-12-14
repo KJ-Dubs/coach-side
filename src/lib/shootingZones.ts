@@ -25,6 +25,21 @@ export function storedToPortrait(x: number, y: number) {
     : { x: y * HALF_H_FT, y: x * HALF_W_FT };
 }
 
+/** Fold a far-basket point onto the near basket: same 180° rotation as storedToPortrait. */
+export function foldToNearBasket(x: number, y: number) {
+  return x > 1 ? { x: 2 - x, y: 1 - y } : { x, y };
+}
+
+/** Canonical 17 zones grouped into the legacy seven chip labels. */
+export const LEGACY_ZONE_GROUP: Record<ShootingZoneId, "rim" | "paint" | "midrange" | "corner3" | "wing3" | "top3" | "deep3"> = {
+  rim_left: "rim", rim_front: "rim", rim_right: "rim",
+  paint_left: "paint", paint_front: "paint", paint_right: "paint",
+  midrange_left: "midrange", midrange_front: "midrange", midrange_right: "midrange",
+  baseline_left: "midrange", baseline_right: "midrange",
+  corner3_left: "corner3", corner3_right: "corner3",
+  wing3_left: "wing3", wing3_right: "wing3", front3: "top3", deep3: "deep3",
+} as Record<ShootingZoneId, "rim" | "paint" | "midrange" | "corner3" | "wing3" | "top3" | "deep3">;
+
 export function validStoredCoordinate(x: number | null, y: number | null): x is number {
   return x !== null && y !== null && Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 2 && y >= 0 && y <= 1;
 }
@@ -77,6 +92,9 @@ export interface ShootingAnalytics {
   locatedAttempts: number;
   unlocatedAttempts: number;
   invalidAttempts: number;
+  /** Located attempts at the stored near (x≤1) and far (x>1) basket; sum = locatedAttempts. */
+  nearAttempts: number;
+  farAttempts: number;
   locationCoverage: number | null;
   /** Physical region says 2/3 but the authoritative recorded value disagrees. */
   locationValueDiscrepancies: number;
@@ -112,6 +130,8 @@ export function buildShootingAnalytics(
   let locatedAttempts = 0;
   let unlocatedAttempts = 0;
   let invalidAttempts = 0;
+  let nearAttempts = 0;
+  let farAttempts = 0;
   let locationValueDiscrepancies = 0;
   for (const event of unique) {
     if (!isFieldGoal(event)) continue;
@@ -123,6 +143,7 @@ export function buildShootingAnalytics(
     if ((shotValueOf(event) === 3) !== isThreePointZone(zone)) locationValueDiscrepancies++;
     byZone.get(zone)?.push(shootingTotalsFromEvents([event]));
     locatedAttempts++;
+    if ((event.x as number) > 1) farAttempts++; else nearAttempts++;
   }
   const spatialAttempts = locatedAttempts + unlocatedAttempts + invalidAttempts;
   const zones = SHOOTING_ZONE_GEOMETRY.map((geometry) => {
@@ -145,6 +166,8 @@ export function buildShootingAnalytics(
     locatedAttempts,
     unlocatedAttempts,
     invalidAttempts,
+    nearAttempts,
+    farAttempts,
     locationCoverage: spatialAttempts > 0 ? (locatedAttempts / spatialAttempts) * 100 : null,
     locationValueDiscrepancies,
   };

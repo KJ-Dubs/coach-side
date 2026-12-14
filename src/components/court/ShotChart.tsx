@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { BubbleButton, Pill } from "@/components/Bubbles";
 import { Court, toLocal, type CourtZoom } from "@/components/court/Court";
-import { ZONE_LABEL, zoneOf, type Zone } from "@/lib/court";
+import { ZONE_LABEL, type Zone } from "@/lib/court";
+import { foldToNearBasket, LEGACY_ZONE_GROUP, shootingZoneForEvent, validStoredCoordinate } from "@/lib/shootingZones";
 import { STAT_LABELS, statColor } from "@/lib/statColors";
 import type { GameEvent } from "@/lib/types";
 
@@ -21,9 +22,14 @@ export function ShotChart({ events, compact }: { events: GameEvent[]; compact?: 
   const [zoom, setZoom] = useState<CourtZoom>("left");
 
   const located = useMemo(
-    () => events.filter((e) => e.x != null && e.y != null && !String(e.event_type).startsWith("OPP_")),
+    () => [...new Map(events.map((e) => [e.id, e])).values()]
+      .filter((e) => validStoredCoordinate(e.x, e.y) && !String(e.event_type).startsWith("OPP_")),
     [events],
   );
+  const shotsOnly = filter === "SHOTS" || filter === "MADE" || filter === "MISS";
+  // Shot filters fold far-basket attempts onto the near basket (same rotation as
+  // the heatmap). Non-shot events stay at their raw physical position.
+  const folded = zoom === "left" && shotsOnly;
   const plotted = useMemo(
     () =>
       located.filter((e) => {
@@ -33,24 +39,28 @@ export function ShotChart({ events, compact }: { events: GameEvent[]; compact?: 
       }),
     [located, filter],
   );
-  const backcourt = useMemo(() => located.filter((e) => (e.x as number) > 1).length, [located]);
+  const otherHalf = useMemo(() => plotted.filter((e) => (e.x as number) > 1).length, [plotted]);
 
   const marks = useMemo(
     () =>
       plotted
         .map((e) => ({
           e,
-          p: toLocal(zoom, { x: (e.x as number) / 2, y: e.y as number }),
+          p: (() => {
+            const pt = folded ? foldToNearBasket(e.x as number, e.y as number) : { x: e.x as number, y: e.y as number };
+            return toLocal(zoom, { x: pt.x / 2, y: pt.y });
+          })(),
         }))
         .filter((m) => m.p.x >= -0.02 && m.p.x <= 1.02),
-    [plotted, zoom],
+    [plotted, zoom, folded],
   );
 
   const zones = useMemo(() => {
     const m = new Map<Zone, { made: number; att: number }>();
     for (const e of located) {
-      if (e.event_type !== "MADE" && e.event_type !== "MISS") continue;
-      const z = zoneOf(e.x as number, e.y as number);
+      const canonical = shootingZoneForEvent(e);
+      if (!canonical) continue;
+      const z = LEGACY_ZONE_GROUP[canonical];
       const row = m.get(z) ?? { made: 0, att: 0 };
       row.att++;
       if (e.event_type === "MADE") row.made++;
@@ -83,7 +93,8 @@ export function ShotChart({ events, compact }: { events: GameEvent[]; compact?: 
         <BubbleButton size="sm" tone={zoom === "full" ? "flame" : "neutral"} onClick={() => setZoom("full")}>
           Full Court
         </BubbleButton>
-        <Pill tone="muted">{backcourt} in the backcourt</Pill>
+        {folded ? <Pill tone="grape">Both baskets combined</Pill> : zoom === "left" ? <Pill tone="muted">Near half only · raw positions</Pill> : <Pill tone="muted">Recorded positions</Pill>}
+        {folded ? null : <Pill tone="muted">{shotsOnly ? `Other basket: ${otherHalf} shots` : `Other half: ${otherHalf} events`}</Pill>}
       </div>
       <Court
         variant="full"
