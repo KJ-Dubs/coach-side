@@ -25,6 +25,11 @@
 - [x] Run focused/full tests, typecheck, build and responsive browser verification
 - [x] Commit all completed changes without publishing; document any remaining limitations
 
+# Heatmap Refinement (Dec 14)
+- [x] Fixed heat colors, no zone/TS dropdowns, tap-to-open zone popup
+- [x] Front paint y≥12ft, left/right paint around rim, merged zone outlines
+- [x] High-contrast shot markers; tests and 375/390/1280 browser checks
+
 # Canonical 17-Zone Heatmap Replacement
 
 - [x] Audit actual GameDay court geometry, stored near/far coordinates, and report comparison context

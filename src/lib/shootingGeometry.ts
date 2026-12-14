@@ -15,9 +15,11 @@
  * Region precedence is rim → lane → other inside-arc regions → corner 3 →
  * deep 3 → wing/front 3. Corner 3 keeps the established near-baseline boxes
  * (x≤14 or x≥36, y≤14) and therefore takes precedence over deep. Baseline
- * midrange ends at y=9.5 (half the lane depth). The lane is divided into three
- * equal 4ft vertical bands; rim splits use 45°, and midrange/wing/front use
- * 30°. Region boundaries have zero area; exact border points use the nearest
+ * midrange ends at y=9.5 (half the lane depth). Lane minus rim: front paint is
+ * y≥12ft from the baseline (the free-throw end, 12→19ft); below that the lane
+ * splits at the basket centerline into left/right paint wrapping the rim. Rim
+ * splits use 45°, and midrange/wing/front use 30°. SVG region paths are merged
+ * exterior outlines of the mesh cells (shared internal cell edges cancelled). Region boundaries have zero area; exact border points use the nearest
  * symmetric label anchor, then stable ID order, as a deterministic tie-break.
  */
 
@@ -51,13 +53,14 @@ export const PORTRAIT_COURT = {
   laneRight: 31,
   laneDepth: 19,
   baselineCutoff: 9.5,
+  paintFrontCutoff: 12,
   cornerSideline: 14,
   cornerBaseline: 14,
   svgScale: 10,
 } as const;
 
 export type CourtPoint = { x: number; y: number };
-type Segment = { a: CourtPoint; b: CourtPoint };
+export type Segment = { a: CourtPoint; b: CourtPoint };
 export type ZonePolygon = { zone: ShootingZoneId; points: CourtPoint[] };
 export type PartitionStrip = { x0: number; x1: number; polygons: ZonePolygon[] };
 export type ZoneGeometry = {
@@ -134,8 +137,8 @@ function side(p: CourtPoint, degrees: 30 | 45): "left" | "front" | "right" {
 function zoneForCell(p: CourtPoint): ShootingZoneId {
   if (pointInCourtPolygon(p, rimCircle)) return `rim_${side(p, 45)}`;
   if (p.x >= C.laneLeft && p.x <= C.laneRight && p.y >= 0 && p.y <= C.laneDepth) {
-    if (p.x < C.laneLeft + 4) return "paint_left";
-    return p.x >= C.laneRight - 4 ? "paint_right" : "paint_front";
+    if (p.y >= C.paintFrontCutoff) return "paint_front";
+    return p.x < C.basketX ? "paint_left" : "paint_right";
   }
   if (pointInCourtPolygon(p, threePolygon)) {
     if (p.y <= C.baselineCutoff) return p.x < C.basketX ? "baseline_left" : "baseline_right";
@@ -194,7 +197,7 @@ const lineThroughBasket = (slope: number): Segment | null => clipSegment({
 });
 
 const verticalXs = new Set<number>([
-  0, C.width, 5.25, 44.75, C.laneLeft, C.laneLeft + 4, C.laneRight - 4, C.laneRight, C.basketX,
+  0, C.width, 5.25, 44.75, C.laneLeft, C.laneRight, C.basketX,
   C.cornerSideline, C.width - C.cornerSideline,
 ]);
 const boundarySegments: Segment[] = [horizontal(0), horizontal(C.height)];
@@ -205,6 +208,8 @@ for (const [points, closed] of [[rimCircle, false], [deepCircle, false], [threeP
     if (Math.abs(segment.a.x - segment.b.x) > EPS) boundarySegments.push(segment);
   }
 }
+// Lane-only boundaries: the front-paint cutoff and the lower-lane centerline.
+boundarySegments.push({ a: { x: C.laneLeft, y: C.paintFrontCutoff }, b: { x: C.laneRight, y: C.paintFrontCutoff } });
 for (const y of [5.25, C.baselineCutoff, C.cornerBaseline, C.laneDepth]) boundarySegments.push(horizontal(y));
 for (const slope of [-Math.sqrt(3), Math.sqrt(3), -1, 1]) {
   const segment = lineThroughBasket(slope);
@@ -270,7 +275,7 @@ const strips = xs.slice(0, -1).map((x, index) => buildStrip(x, xs[index + 1]!));
 
 const ANCHORS: Record<ShootingZoneId, CourtPoint> = {
   rim_left: { x: 22.2, y: 4.1 }, rim_front: { x: 25, y: 8.2 }, rim_right: { x: 27.8, y: 4.1 },
-  paint_left: { x: 21, y: 13 }, paint_front: { x: 25, y: 15.2 }, paint_right: { x: 29, y: 13 },
+  paint_left: { x: 21.3, y: 10.6 }, paint_front: { x: 25, y: 15.4 }, paint_right: { x: 28.7, y: 10.6 },
   midrange_left: { x: 11.8, y: 17.8 }, midrange_front: { x: 25, y: 23 }, midrange_right: { x: 38.2, y: 17.8 },
   baseline_left: { x: 11, y: 4.2 }, baseline_right: { x: 39, y: 4.2 },
   corner3_left: { x: 2.3, y: 7 }, corner3_right: { x: 47.7, y: 7 },
@@ -280,9 +285,74 @@ const ANCHORS: Record<ShootingZoneId, CourtPoint> = {
 const svgPoint = (p: CourtPoint) => `${(p.x * C.svgScale).toFixed(3)},${(p.y * C.svgScale).toFixed(3)}`;
 const zoneOrder = new Map(SHOOTING_ZONE_IDS.map((zone, index) => [zone, index]));
 
+const key = (p: CourtPoint) => `${p.x.toFixed(6)},${p.y.toFixed(6)}`;
+
+/** Exterior boundary segments of one zone: shared same-zone cell edges cancel. */
+export function zoneBoundarySegments(zone: ShootingZoneId): Segment[] {
+  const out: Segment[] = [];
+  strips.forEach((strip) => {
+    const cells = strip.polygons;
+    cells.forEach((cell, index) => {
+      if (cell.zone !== zone) return;
+      const [tl, tr, br, bl] = cell.points as [CourtPoint, CourtPoint, CourtPoint, CourtPoint];
+      if (cells[index - 1]?.zone !== zone || key(cells[index - 1]!.points[3]!) !== key(tl) || key(cells[index - 1]!.points[2]!) !== key(tr)) out.push({ a: tl, b: tr });
+      if (cells[index + 1]?.zone !== zone || key(cells[index + 1]!.points[0]!) !== key(bl) || key(cells[index + 1]!.points[1]!) !== key(br)) out.push({ a: br, b: bl });
+    });
+  });
+  // Vertical edges: split at every zone-cell corner on that x, keep intervals covered by one side only.
+  const vertical = new Map<string, { x: number; left: [number, number][]; right: [number, number][]; ys: number[] }>();
+  const at = (x: number) => {
+    const k = x.toFixed(9);
+    if (!vertical.has(k)) vertical.set(k, { x, left: [], right: [], ys: [] });
+    return vertical.get(k)!;
+  };
+  for (const strip of strips) for (const cell of strip.polygons) {
+    if (cell.zone !== zone) continue;
+    const [tl, tr, br, bl] = cell.points as [CourtPoint, CourtPoint, CourtPoint, CourtPoint];
+    const l = at(strip.x0); l.right.push([tl.y, bl.y]); l.ys.push(tl.y, bl.y);
+    const r = at(strip.x1); r.left.push([tr.y, br.y]); r.ys.push(tr.y, br.y);
+  }
+  const covered = (spans: [number, number][], y: number) => spans.some(([a, b]) => y > a && y < b);
+  for (const { x, left, right, ys } of vertical.values()) {
+    const sorted = [...new Set(ys.map((y) => y.toFixed(9)))].map(Number).sort((a, b) => a - b);
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const y0 = sorted[i]!; const y1 = sorted[i + 1]!;
+      if (y1 - y0 <= 1e-9) continue;
+      const mid = (y0 + y1) / 2;
+      const l = covered(left, mid); const r = covered(right, mid);
+      if (l !== r) out.push({ a: { x, y: y0 }, b: { x, y: y1 } });
+    }
+  }
+  return out;
+}
+
+function outlinePath(segments: Segment[]): string {
+  const remaining = new Set(segments.map((_, index) => index));
+  const byPoint = new Map<string, number[]>();
+  segments.forEach((segment, index) => {
+    for (const p of [segment.a, segment.b]) byPoint.set(key(p), [...(byPoint.get(key(p)) ?? []), index]);
+  });
+  const loops: string[] = [];
+  while (remaining.size) {
+    const first = remaining.values().next().value as number;
+    remaining.delete(first);
+    const points = [segments[first]!.a, segments[first]!.b];
+    for (;;) {
+      const tail = points[points.length - 1]!;
+      const next = (byPoint.get(key(tail)) ?? []).find((index) => remaining.has(index));
+      if (next === undefined) break;
+      remaining.delete(next);
+      const segment = segments[next]!;
+      points.push(key(segment.a) === key(tail) ? segment.b : segment.a);
+    }
+    loops.push(`M${points.map(svgPoint).join("L")}Z`);
+  }
+  return loops.join("");
+}
+
 export const SHOOTING_ZONE_GEOMETRY: ZoneGeometry[] = SHOOTING_ZONE_IDS.map((zone) => {
   const polygons = strips.flatMap((strip) => strip.polygons.filter((polygon) => polygon.zone === zone));
-  const path = polygons.map((polygon) => `M${polygon.points.map(svgPoint).join("L")}Z`).join("");
+  const path = outlinePath(zoneBoundarySegments(zone));
   return {
     zone,
     label: SHOOTING_ZONE_LABEL[zone],

@@ -29,7 +29,40 @@ function stripAt(x: number) {
   return SHOOTING_PARTITION.strips[low]!;
 }
 
+function pathLoops(d: string) {
+  return d.split("Z").filter(Boolean).map((loop) => loop.replace(/^M/, "").split("L").map((pair) => {
+    const [x, y] = pair.split(",").map(Number);
+    return { x: x! / PORTRAIT_COURT.svgScale, y: y! / PORTRAIT_COURT.svgScale };
+  }));
+}
+const inPath = (point: { x: number; y: number }, loops: { x: number; y: number }[][]) =>
+  loops.filter((loop) => pointInCourtPolygon(point, loop)).length % 2 === 1;
+
 describe("canonical 17-zone court partition", () => {
+  it("renders each zone as merged exterior outlines whose even-odd fill matches the classifier", () => {
+    const loops = SHOOTING_ZONE_GEOMETRY.map((geometry) => ({ zone: geometry.zone, loops: pathLoops(geometry.path) }));
+    const cells = SHOOTING_PARTITION.strips.reduce((sum, strip) => sum + strip.polygons.length, 0);
+    const loopCount = loops.reduce((sum, row) => sum + row.loops.length, 0);
+    expect(loopCount).toBeLessThan(40); // not one loop per mesh cell
+    expect(cells).toBeGreaterThan(loopCount * 10);
+    for (let x = 0.113; x < PORTRAIT_COURT.width; x += 0.5) {
+      for (let y = 0.127; y < PORTRAIT_COURT.height; y += 0.5) {
+        const owners = loops.filter((row) => inPath({ x, y }, row.loops)).map((row) => row.zone);
+        expect(owners).toEqual([shootingZoneAtPortrait({ x, y })]);
+      }
+    }
+  });
+
+  it("keeps front paint across the free-throw end and left/right paint wrapping the rim", () => {
+    const area = (zone: ShootingZoneId) => SHOOTING_ZONE_GEOMETRY.find((row) => row.zone === zone)!.area;
+    expect(area("paint_front")).toBeCloseTo(12 * 7, 5);
+    expect(area("paint_left")).toBeCloseTo(area("paint_right"), 6);
+    expect(area("paint_left")).toBeGreaterThan(20);
+    for (const zone of ["paint_left", "paint_right", "paint_front"] as const) {
+      expect(pathLoops(SHOOTING_ZONE_GEOMETRY.find((row) => row.zone === zone)!.path)).toHaveLength(1);
+    }
+  });
+
   it("covers a dense 50×47 grid with exactly one path cell and one classifier result", () => {
     let checked = 0;
     for (let x = 0.037; x < PORTRAIT_COURT.width; x += 0.2) {
@@ -90,7 +123,12 @@ describe("canonical 17-zone court partition", () => {
 
   it("uses the real lane, corner lines, arc and deep circle for coherent known locations", () => {
     expect(shootingZoneAtPortrait({ x: 18.9, y: 12 })).toBe("midrange_left"); // outside the actual 12ft lane
-    expect(shootingZoneAtPortrait({ x: 19.1, y: 12 })).toBe("paint_left");
+    expect(shootingZoneAtPortrait({ x: 19.1, y: 11.8 })).toBe("paint_left");
+    expect(shootingZoneAtPortrait({ x: 30.9, y: 11.8 })).toBe("paint_right");
+    expect(shootingZoneAtPortrait({ x: 19.1, y: 12.2 })).toBe("paint_front");
+    expect(shootingZoneAtPortrait({ x: 30.9, y: 18.9 })).toBe("paint_front");
+    expect(shootingZoneAtPortrait({ x: 24.9, y: 11 })).toBe("paint_left"); // above the rim, below front paint
+    expect(shootingZoneAtPortrait({ x: 25.1, y: 11 })).toBe("paint_right");
     expect(shootingZoneAtPortrait({ x: 5, y: 2 })).toBe("corner3_left"); // outside the straight corner segment
     expect(shootingZoneAtPortrait({ x: 5.5, y: 2 })).toBe("baseline_left");
     expect(shootingZoneAtPortrait({ x: 25, y: 24.9 })).toBe("midrange_front");

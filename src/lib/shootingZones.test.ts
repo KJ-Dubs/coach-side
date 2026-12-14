@@ -114,8 +114,11 @@ describe("17-zone shooting classification", () => {
 
   it("retains explicit examples at the rim, lane, midrange, corners, wings, top and deep", () => {
     expect(at(25, 8.1)).toBe("rim_front");
-    expect(at(21, 13)).toBe("paint_left");
-    expect(at(29, 13)).toBe("paint_right");
+    expect(at(20, 3)).toBe("paint_left");
+    expect(at(21.3, 10.6)).toBe("paint_left");
+    expect(at(28.7, 10.6)).toBe("paint_right");
+    expect(at(21, 13)).toBe("paint_front");
+    expect(at(25, 18.5)).toBe("paint_front");
     expect(at(25, 23)).toBe("midrange_front");
     expect(at(11, 4.2)).toBe("baseline_left");
     expect(at(47.7, 7, 3)).toBe("corner3_right");

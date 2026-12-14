@@ -123,12 +123,13 @@
   --chart-3: oklch(0.7 0.15 180);
   --chart-4: oklch(0.75 0.16 130);
   --chart-5: oklch(0.65 0.2 350);
-  --heat-1: oklch(0.58 0.2 25);
-  --heat-2: var(--flame);
-  --heat-3: var(--gold);
-  --heat-4: var(--green);
-  --heat-5: oklch(0.48 0.13 145);
-  --heat-empty: oklch(0.43 0.006 285);
+  /* Fixed heat scale: never derived from team accents or theme tokens. */
+  --heat-1: #d63434;
+  --heat-2: #ed873c;
+  --heat-3: #eab839;
+  --heat-4: #60b86b;
+  --heat-5: #206e31;
+  --heat-empty: #62656b;
   --sidebar: oklch(0.19 0.016 285);
   --sidebar-foreground: oklch(0.97 0.005 285);
   --sidebar-primary: oklch(0.62 0.22 300);
