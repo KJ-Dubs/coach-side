@@ -103,15 +103,25 @@ export const getAiDiagnostics = createServerFn({ method: "GET" })
             headers: { Authorization: `Bearer ${config.apiKey}` },
           },
         );
+        // OpenAI still answers lookups for shut-down models, so read the shutdown date too.
+        const shutdown = r.ok
+          ? (((await r.json().catch(() => null)) as { shutdown_date?: string | null } | null)
+              ?.shutdown_date ?? null)
+          : null;
+        const retired = !!shutdown && Date.parse(shutdown) <= Date.now();
         endpoint = {
-          ok: r.ok,
-          detail: r.ok
-            ? "Reachable · model available"
-            : r.status === 401
-              ? "Key rejected (401)"
-              : r.status === 404
-                ? "Model not available (404)"
-                : `HTTP ${r.status}`,
+          ok: r.ok && !retired,
+          detail: retired
+            ? `Model retired on ${shutdown}`
+            : r.ok
+              ? shutdown
+                ? `Reachable · model retires ${shutdown}`
+                : "Reachable · model available"
+              : r.status === 401
+                ? "Key rejected (401)"
+                : r.status === 404
+                  ? "Model not available (404)"
+                  : `HTTP ${r.status}`,
         };
       } catch {
         endpoint = { ok: false, detail: "Could not reach the AI service" };
@@ -134,7 +144,9 @@ export const getAiDiagnostics = createServerFn({ method: "GET" })
       enabled: await readAssistantEnabled(db),
       endpoint,
       tools: [
-        ...COACHSIDE_TOOL_NAMES.filter((n) => ["list_teams", "get_roster", "list_schedule"].includes(n)),
+        ...COACHSIDE_TOOL_NAMES.filter((n) =>
+          ["list_teams", "get_roster", "list_schedule"].includes(n),
+        ),
         "get_game_results",
         "get_team_stats",
         "get_player_stats",
