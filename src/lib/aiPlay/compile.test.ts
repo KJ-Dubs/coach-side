@@ -175,6 +175,7 @@ describe("5-out into horns action for a corner three (acceptance prompt)", () =>
 
   it("mirrors to the other side and still ends in a corner three", () => {
     const mirrored = ok(mirrorSpec(FIVE_OUT_HORNS_CORNER_3));
+    expect(mirrored.steps[1]!.cue).toBe("Left elbow steps up into a ball screen");
     expect(mirrored.shot).toMatchObject({ zone: "corner3", player: "4" });
     const shooter = buildSteps(frameOf(mirrored)).at(-1)!.startTokens.find((t) => t.id === "o4")!;
     expect(feetBetween(shooter, landmarkPoint("left_corner"))).toBeLessThan(0.1);

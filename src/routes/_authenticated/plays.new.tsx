@@ -16,6 +16,8 @@ import {
   TextInput,
 } from "@/components/Bubbles";
 import { PlayIndexSheet } from "@/components/PlayIndexSheet";
+import { AiPlaymakerPanel } from "@/components/playmaker/AiPlaymakerPanel";
+import { useAiPageContext } from "@/lib/aiPageContext";
 import { createPlay, createTeam, fetchTeams } from "@/lib/data";
 import { useMe } from "@/lib/useMe";
 import { EMPTY_INDEX, indexToRow, type PlayIndex } from "@/lib/playIndex";
@@ -100,6 +102,7 @@ function CreatePlayPage() {
   });
 
   const ready = name.trim().length > 0 && teamIds.length > 0;
+  useAiPageContext({ page: "play_create", teamId: teamIds[0] ?? null });
 
 
 
@@ -217,6 +220,8 @@ function CreatePlayPage() {
           </PrimaryCTA>
         </Panel>
 
+        <div className="flex flex-col gap-3">
+        <AiPlaymakerPanel teamId={teamIds[0] ?? null} />
         <Panel className="flex flex-col items-center gap-3">
           <div className="text-center">
             <h2 className="text-2xl font-black leading-tight text-foreground">What happens next</h2>
@@ -240,6 +245,7 @@ function CreatePlayPage() {
           />
           <InfoPanel>You can flip the attack basket at any time inside the designer.</InfoPanel>
         </Panel>
+        </div>
       </div>
     </AppShell>
   );

@@ -7,6 +7,7 @@ import { BubbleButton, Label, Panel, Pill, StatTile } from "@/components/Bubbles
 import { trackActivity, trackActivityOnce, notifyProgressChanged } from "@/lib/activity";
 import { Court, toLocal, type CourtZoom } from "@/components/court/Court";
 import { foldToNearBasket } from "@/lib/shootingZones";
+import { useAiPageContext } from "@/lib/aiPageContext";
 import { fetchEvents, fetchGame, fetchPlayers, fetchSubs } from "@/lib/data";
 import { cacheGet, cacheSet, pendingOps } from "@/lib/offline";
 import { fmtSplit, gameResult, opponentLine, scoreFromEvents } from "@/lib/stats";
@@ -158,6 +159,10 @@ function ReviewPage() {
   const opp = opponentLine(events);
   const oppFouls = events.filter((e) => e.event_type === "OPP_FOUL").length;
   const isFinal = game.data?.status === "final";
+  useAiPageContext(
+    game.data ? { page: "game_review", gameId, teamId: game.data.team_id } : null,
+    { game: game.data ? `vs ${game.data.opponent}` : null },
+  );
   const result = game.data ? gameResult(game.data, eventsQ.data ?? []) : null;
 
   const coverage = useMemo(() => computeCoverage(game.data ?? {}, events), [game.data, events]);

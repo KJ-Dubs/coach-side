@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { TeamSelect } from "@/components/stats/TeamSelect";
+import { useAiPageContext } from "@/lib/aiPageContext";
 import { StatsTabs } from "@/components/StatsTabs";
 import { resolveRole, useAccess } from "@/lib/access";
 import { BubbleButton, EmptyState, Label, Panel, Pill, StatTile } from "@/components/Bubbles";
@@ -110,6 +111,7 @@ function TeamStatsPage() {
   }, [players.data, playerLines, teamId]);
 
   const [combo, setCombo] = useState<string[]>([]);
+  useAiPageContext({ page: "stats_team", teamId: teamId ?? null, scope: "team" }, { team: allTeams.find((t) => t.id === teamId)?.name ?? null });
   const roster = useMemo(
     () => (players.data ?? []).filter((p) => p.team_id === teamId),
     [players.data, teamId],

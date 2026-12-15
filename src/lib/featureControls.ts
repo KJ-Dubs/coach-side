@@ -1,5 +1,6 @@
 export const FEATURE_CONTROL_KEYS = [
   'ai_play_search',
+  'ai_playmaker',
   'playmaker_shortcuts',
   'enhanced_discovery',
   'ai_practice_generation',
@@ -15,6 +16,7 @@ export const AI_ENHANCEMENTS_MASTER_KEY = 'ai_enhancements_master' as const
 
 export const FEATURE_CONTROL_LABELS: Record<FeatureControlKey, string> = {
   ai_play_search: 'AI Play Finder',
+  ai_playmaker: 'AI Playmaker',
   playmaker_shortcuts: 'Playmaker shortcuts',
   enhanced_discovery: 'Enhanced discovery',
   ai_practice_generation: 'AI practice generation',
@@ -24,6 +26,7 @@ export const FEATURE_CONTROL_LABELS: Record<FeatureControlKey, string> = {
 
 export const AI_FEATURE_CONTROL_KEYS = [
   'ai_play_search',
+  'ai_playmaker',
   'ai_practice_generation',
 ] as const satisfies readonly FeatureControlKey[]
 

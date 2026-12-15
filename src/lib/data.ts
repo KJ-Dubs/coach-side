@@ -572,6 +572,8 @@ export async function setPlayTeams(playId: string, teamIds: string[]) {
 }
 
 export async function createPlay(input: {
+  /** Optional client-chosen id, so a retried save cannot create a second play. */
+  id?: string;
   team_id: string | null;
   name: string;
   category: string;

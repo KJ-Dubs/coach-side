@@ -3,8 +3,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import {
   ChevronDownIcon,
+  EyeIcon,
+  EyeOffIcon,
   FileTextIcon,
   ImageIcon,
+  Maximize2Icon,
+  Minimize2Icon,
   MinusIcon,
   PaperclipIcon,
   PlusIcon,
@@ -43,6 +47,11 @@ import {
   type ToolPart,
 } from "@/components/ai-elements/tool";
 import { AiActionCard } from "@/components/ai/AiActionCard";
+import { AiPlayDraftCard } from "@/components/ai/AiPlayDraftCard";
+import type { AiPlayDraft } from "@/lib/aiPlay/compile";
+import { contextChipLabel, type AiPageContext } from "@/lib/ai/pageContext";
+import { readContextPreference, useCurrentAiPageContext, writeContextPreference } from "@/lib/aiPageContext";
+import { useFeatureControls } from "@/lib/useExperience";
 import { AiUpgradeContent } from "@/components/ai/AiUpgradeCard";
 import { AI_SETUP_MESSAGE } from "@/lib/aiAccess";
 import { AI_AVAILABILITY_KEY } from "@/lib/aiAssistant";
@@ -60,6 +69,7 @@ const READ_TOOL_TITLES: Record<string, string> = {
   get_roster: "Checked the roster",
   list_schedule: "Checked the schedule",
   find_plays: "Found authorized plays",
+  create_play_draft: "Drew a play draft",
   get_game_results: "Checked game results",
   get_team_stats: "Checked team stats",
   get_player_stats: "Checked player stats",
@@ -211,42 +221,63 @@ export default function AiAssistantPanel({
     startNewChat();
   };
 
+  // Page awareness: an explicit summary the current page provides (never the
+  // screen itself). The coach can switch it off; it is dropped the moment the
+  // route changes.
+  const page = useCurrentAiPageContext();
+  const [shareContext, setShareContext] = useState(true);
+  useEffect(() => setShareContext(readContextPreference()), []);
+  const toggleContext = () =>
+    setShareContext((on) => {
+      writeContextPreference(!on);
+      return !on;
+    });
+  const contextRef = useRef<AiPageContext | null>(null);
+  contextRef.current = shareContext ? page.ctx : null;
+  const pageTeam = page.ctx.teamId ? current.teams.find((t) => t.id === page.ctx.teamId) : null;
+  const chipLabel = contextChipLabel(page.ctx, { ...page.display, team: page.display.team ?? pageTeam?.name ?? null });
+  const playmakerOn = useFeatureControls(teamId).isEnabled("ai_playmaker");
+
   // The panel stays mounted while minimized so the conversation, a reply that
   // is still streaming, and a half-typed message all survive. Minimizing only
-  // hides it.
+  // hides it. It is a compact, non-modal card: no backdrop, no scroll lock and
+  // no focus trap, so the page behind it stays usable.
   const panelRef = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (!open) return;
-    const phone = window.matchMedia("(max-width: 639px)").matches;
-    const prevOverflow = document.body.style.overflow;
-    if (phone) document.body.style.overflow = "hidden";
     // Keep the phone keyboard closed until the coach taps the box.
     if (!window.matchMedia("(pointer: coarse)").matches) {
       window.setTimeout(() => {
         const box = panelRef.current?.querySelector<HTMLTextAreaElement>("[data-ai-composer] textarea");
         (box ?? panelRef.current)?.focus();
       }, 30);
-    } else {
-      panelRef.current?.focus();
     }
+  }, [open]);
+  // Lift the card above the on-screen keyboard so the composer stays visible.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    const el = panelRef.current;
+    if (!open || !vv || !el) return;
+    const update = () =>
+      el.style.setProperty("--ai-kb", `${Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))}px`);
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
     };
   }, [open]);
 
   return (
     <>
-      {open ? (
-        <div
-          aria-hidden
-          onClick={() => onOpenChange(false)}
-          className="fixed inset-0 z-50 bg-background/70 backdrop-blur-sm animate-in fade-in-0 sm:hidden"
-        />
-      ) : null}
       <div
         ref={panelRef}
         role="dialog"
         aria-modal={false}
+        data-testid="ai-assistant-panel"
+        data-size={expanded ? "expanded" : "compact"}
         aria-labelledby="coachside-ai-title"
         aria-describedby="coachside-ai-subtitle"
         tabIndex={-1}
@@ -258,11 +289,15 @@ export default function AiAssistantPanel({
           }
         }}
         className={cn(
-          "fixed z-50 flex flex-col overflow-hidden bg-background shadow-2xl shadow-black/60 outline-none",
-          // Phone: near-fullscreen sheet rising from the bottom.
-          "inset-x-0 bottom-0 top-[max(0.75rem,env(safe-area-inset-top))] rounded-t-3xl border-t border-border/70",
-          // Tablet/desktop: compact floating panel in the bottom-right corner.
-          "sm:inset-x-auto sm:bottom-4 sm:right-4 sm:top-auto sm:h-[min(720px,calc(100dvh-2rem))] sm:w-[420px] sm:rounded-3xl sm:border sm:border-grape/40",
+          "fixed z-50 flex flex-col overflow-hidden rounded-3xl border border-grape/40 bg-background shadow-2xl shadow-black/60 outline-none",
+          // Phone: a docked card above the safe area (and the keyboard), never the whole screen by default.
+          "inset-x-2 bottom-[calc(var(--ai-kb,0px)+max(0.5rem,env(safe-area-inset-bottom)))] max-h-[calc(100dvh-var(--ai-kb,0px)-1rem)]",
+          expanded ? "h-[calc(100dvh-1rem)]" : "h-[min(56dvh,32rem)]",
+          // Tablet/desktop: a side card in the bottom-right corner.
+          "sm:inset-x-auto sm:right-4 sm:bottom-[calc(var(--ai-kb,0px)+1rem)]",
+          expanded
+            ? "sm:h-[calc(100dvh-2rem)] sm:w-[min(560px,calc(100vw-2rem))]"
+            : "sm:h-[min(620px,calc(100dvh-2rem))] sm:w-[400px]",
           "animate-in fade-in-0 slide-in-from-bottom-4",
           !open && "hidden",
         )}
@@ -280,10 +315,20 @@ export default function AiAssistantPanel({
               <h2 id="coachside-ai-title" className="text-sm font-black leading-tight text-foreground">
                 CoachSide AI Assistant
               </h2>
-              <p id="coachside-ai-subtitle" className="text-[11px] font-semibold leading-snug text-muted-foreground">
+              <p id="coachside-ai-subtitle" className="hidden text-[11px] font-semibold leading-snug text-muted-foreground sm:block">
                 Ask about your team, roster, schedule, or basketball coaching.
               </p>
             </div>
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              aria-label={expanded ? "Shrink CoachSide AI Assistant" : "Expand CoachSide AI Assistant"}
+              aria-pressed={expanded}
+              title={expanded ? "Shrink" : "Expand"}
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-surface-2/70 text-foreground hover:border-grape/60"
+            >
+              {expanded ? <Minimize2Icon className="h-4 w-4" /> : <Maximize2Icon className="h-4 w-4" />}
+            </button>
             <button
               type="button"
               onClick={() => onOpenChange(false)}
@@ -333,6 +378,20 @@ export default function AiAssistantPanel({
               </button>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={toggleContext}
+            aria-pressed={shareContext}
+            data-testid="ai-context-chip"
+            title={shareContext ? "The assistant gets a short summary of this page with each message. Tap to stop sharing." : "The assistant does not know which page you are on. Tap to share it."}
+            className={cn(
+              "inline-flex min-h-9 max-w-full items-center gap-1.5 self-start rounded-full border px-3 text-left text-[11px] font-black",
+              shareContext ? "border-flame/50 bg-flame/10 text-foreground" : "border-border bg-surface-2/70 text-muted-foreground",
+            )}
+          >
+            {shareContext ? <EyeIcon className="h-3.5 w-3.5 shrink-0" /> : <EyeOffIcon className="h-3.5 w-3.5 shrink-0" />}
+            <span className="truncate">{shareContext ? chipLabel : "Page context off"}</span>
+          </button>
         </header>
 
         {!ready ? (
@@ -340,7 +399,7 @@ export default function AiAssistantPanel({
             <Pill tone="muted">Loading…</Pill>
           </div>
         ) : locked ? (
-          <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto p-4">
+          <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto p-4 [&>*]:my-auto">
             <AiUpgradeContent
               teamId={teamId}
               onNavigate={() => onOpenChange(false)}
@@ -367,6 +426,9 @@ export default function AiAssistantPanel({
               initialPrompt={initialPrompt}
               onPromptUsed={onPromptUsed}
               onNavigate={() => onOpenChange(false)}
+              contextRef={contextRef}
+              teams={coachTeams}
+              playmakerOn={playmakerOn}
             />
           </PromptInputProvider>
         )}
@@ -382,6 +444,9 @@ function ChatWindow({
   initialPrompt,
   onPromptUsed,
   onNavigate,
+  contextRef,
+  teams,
+  playmakerOn,
 }: {
   conversationId: string;
   initialMessages: UIMessage[];
@@ -389,6 +454,10 @@ function ChatWindow({
   initialPrompt: string | null;
   onPromptUsed: () => void;
   onNavigate: () => void;
+  /** Page summary to send with the next message; null when the coach switched it off. */
+  contextRef: { current: AiPageContext | null };
+  teams: { id: string; name: string; season?: string | null }[];
+  playmakerOn: boolean;
 }) {
   const teamRef = useRef(teamId);
   teamRef.current = teamId;
@@ -407,12 +476,13 @@ function ChatWindow({
               conversationId,
               teamId: teamRef.current,
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+              ...(contextRef.current ? { context: contextRef.current } : {}),
               message: messages[messages.length - 1],
             },
           };
         },
       }),
-    [conversationId],
+    [conversationId, contextRef],
   );
 
   const { messages, sendMessage, status, stop, error, clearError } = useChat({
@@ -465,6 +535,33 @@ function ChatWindow({
   }, [needsComplete, qc]);
   const errorText = needsComplete ? null : friendlyError(error);
 
+  // Only the newest draft can be refined, mirrored or regenerated.
+  const latestDraftId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const parts = (messages[i]!.parts as unknown as AnyPart[]).slice().reverse();
+      for (const p of parts) {
+        const id = p.type === "tool-create_play_draft" ? (p["output"] as { draft?: AiPlayDraft } | undefined)?.draft?.id : undefined;
+        if (id) return id;
+      }
+    }
+    return null;
+  }, [messages]);
+  const compose = (text: string) => {
+    controller.textInput.setInput(text);
+    window.setTimeout(focusBox, 30);
+  };
+  const drafts: DraftTools = {
+    teams,
+    defaultTeamId: teamId,
+    latestDraftId,
+    busy,
+    onAsk: (text) => {
+      if (!busy) void sendMessage({ text });
+    },
+    onCompose: compose,
+    onNavigate,
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <Conversation className="min-h-0 flex-1">
@@ -483,6 +580,15 @@ function ChatWindow({
                 photo of a schedule or roster and I'll set it up for you to review.
               </InfoPanel>
               <div className="flex flex-wrap justify-center gap-1.5">
+                {playmakerOn ? (
+                  <button
+                    type="button"
+                    onClick={() => compose("Create a play: ")}
+                    className="min-h-11 rounded-full border border-flame/60 bg-flame/15 px-3 text-xs font-black text-foreground hover:bg-flame/25"
+                  >
+                    Create a play
+                  </button>
+                ) : null}
                 {AI_SUGGESTED_PROMPTS.map((p) => (
                   <button
                     key={p}
@@ -496,7 +602,7 @@ function ChatWindow({
               </div>
             </div>
           ) : (
-            messages.map((m) => <ChatMessage key={m.id} message={m} />)
+            messages.map((m) => <ChatMessage key={m.id} message={m} drafts={drafts} />)
           )}
           {status === "submitted" ? (
             <Message from="assistant">
@@ -622,8 +728,17 @@ function ComposerAttachments() {
 }
 
 type AnyPart = { type: string; [k: string]: unknown };
+type DraftTools = {
+  teams: { id: string; name: string; season?: string | null }[];
+  defaultTeamId: string | null;
+  latestDraftId: string | null;
+  busy: boolean;
+  onAsk: (text: string) => void;
+  onCompose: (text: string) => void;
+  onNavigate: () => void;
+};
 
-function ChatMessage({ message }: { message: UIMessage }) {
+function ChatMessage({ message, drafts }: { message: UIMessage; drafts: DraftTools }) {
   const parts = message.parts as unknown as AnyPart[];
   if (message.role === "user") {
     const text = parts
@@ -666,6 +781,46 @@ function ChatMessage({ message }: { message: UIMessage }) {
         {parts.map((p, i) => {
           if (p.type === "text")
             return <MessageResponse key={i}>{String(p["text"] ?? "")}</MessageResponse>;
+          if (p.type === "tool-create_play_draft") {
+            const out = p["output"] as
+              | { draft?: AiPlayDraft; clarify?: string; error?: { message: string; problems?: string[] } }
+              | undefined;
+            if (p["state"] === "output-available" && out?.draft)
+              return (
+                <AiPlayDraftCard
+                  key={out.draft.id}
+                  draft={out.draft}
+                  teams={drafts.teams}
+                  defaultTeamId={drafts.defaultTeamId}
+                  isLatest={drafts.latestDraftId === out.draft.id}
+                  busy={drafts.busy}
+                  onAsk={drafts.onAsk}
+                  onCompose={drafts.onCompose}
+                  onNavigate={drafts.onNavigate}
+                />
+              );
+            if (p["state"] === "output-available" && out?.error)
+              return (
+                <InfoPanel key={i} tone="danger" className="text-sm">
+                  {out.error.message}
+                  {out.error.problems?.length ? (
+                    <span className="mt-1 block text-xs opacity-90">What the checker found: {out.error.problems.join(" ")}</span>
+                  ) : null}
+                </InfoPanel>
+              );
+            if (p["state"] === "output-available") return null;
+            if (p["state"] === "output-error")
+              return (
+                <InfoPanel key={i} tone="danger" className="text-sm">
+                  The play couldn't be drawn. Try again.
+                </InfoPanel>
+              );
+            return (
+              <Pill key={i} tone="flame">
+                <Shimmer>Drawing and checking your play…</Shimmer>
+              </Pill>
+            );
+          }
           if (p.type.startsWith("tool-propose_")) {
             const out = p["output"] as
               { action_id?: string; error?: { message: string } } | undefined;

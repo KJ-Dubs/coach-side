@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { AppShell } from "@/components/AppShell";
 import { TeamSelect } from "@/components/stats/TeamSelect";
+import { useAiPageContext } from "@/lib/aiPageContext";
 import { StatsTabs } from "@/components/StatsTabs";
 import { resolveRole, useAccess } from "@/lib/access";
 import { BubbleButton, EmptyState, Label, Panel, Pill, StatTile } from "@/components/Bubbles";
@@ -97,6 +98,13 @@ function PlayerStatsPage() {
   const multi = selectedIds.length > 1;
   const playerId = selectedIds[0];
   const player = teamPlayers.find((p) => p.id === playerId) ?? null;
+  useAiPageContext(
+    { page: "stats_players", teamId: teamId ?? null, scope: "player", playerIds: selectedIds.slice(0, 12) },
+    {
+      team: allTeams.find((t) => t.id === teamId)?.name ?? null,
+      players: selectedIds.length > 1 ? `${selectedIds.length} players` : player ? `#${player.jersey} ${player.name}` : null,
+    },
+  );
   const togglePlayer = (id: string) => {
     const next = selectedIds.includes(id)
       ? selectedIds.filter((x) => x !== id)

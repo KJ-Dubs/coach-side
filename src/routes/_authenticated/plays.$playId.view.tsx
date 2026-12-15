@@ -1,3 +1,4 @@
+import { useAiPageContext } from "@/lib/aiPageContext";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -103,6 +104,10 @@ function PlayViewPage() {
   const sequence = usePlaybookSequence(search.category, search.team);
   const playQ = useQuery({ queryKey: ["play", playId], queryFn: () => fetchPlay(playId) });
   const currentPlay = playQ.data ?? null;
+  useAiPageContext(
+    currentPlay ? { page: "play_view", playId, teamId: currentPlay.team_id } : null,
+    { play: currentPlay?.name ?? null },
+  );
   const canEdit = currentPlay ? isPlayOwner(currentPlay, me.user?.id ?? null) : false;
   const author = useQuery({
     queryKey: ["coach-label", currentPlay?.created_by],

@@ -482,11 +482,19 @@ export function engineIssues(frame: PlayFrame, phases: number, endsWithShot: boo
 
 /** Same-basket mirror of a play description: the offense's left and right swap. */
 export function mirrorSpec(spec: PlaySpec): PlaySpec {
+  // Wording follows the geometry: "right corner" in a cue becomes "left corner".
+  const words = (text: string) =>
+    text.replace(/\b(left|right)\b/gi, (w) => {
+      const other = w.toLowerCase() === "left" ? "right" : "left";
+      return w[0] === w[0]!.toUpperCase() ? other[0]!.toUpperCase() + other.slice(1) : other;
+    });
   return {
     ...spec,
+    name: words(spec.name),
+    interpretation: words(spec.interpretation),
     start: spec.start.map((s) => ({ ...s, spot: mirrorLandmark(s.spot) })),
     phases: spec.phases.map((ph) => ({
-      ...ph,
+      cue: words(ph.cue),
       actions: ph.actions.map((a) => ({ ...a, to: a.to ? mirrorLandmark(a.to) : null })),
     })),
   };

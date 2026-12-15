@@ -20,6 +20,21 @@ import { buildAssistantTools } from "./tools.server";
 import { AI_LIMITS, dataUrlBytes, isAllowedAttachmentType, maxBytesFor } from "./limits";
 import { billingEnforced, teamHasAiAccess } from "./access.server";
 import { AI_COMPLETE_REQUIRED_MESSAGE, AI_SETUP_MESSAGE } from "@/lib/aiAccess";
+import { playSpecSchema, type PlaySpec } from "@/lib/aiPlay/spec";
+import { resolvePageContext } from "./pageContext.server";
+
+/** The newest play draft in the replayed history, for "change that play" requests. */
+export function latestPlaySpec(history: UIMessage[]): PlaySpec | null {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const parts = (history[i]!.parts as unknown as StoredPart[]).slice().reverse();
+    for (const p of parts) {
+      if (p.type !== "tool-create_play_draft") continue;
+      const spec = playSpecSchema.safeParse((p["output"] as { draft?: { spec?: unknown } } | undefined)?.draft?.spec);
+      if (spec.success) return spec.data;
+    }
+  }
+  return null;
+}
 
 const fail = (status: number, code: string, message: string) =>
   new Response(JSON.stringify({ error: code, message }), {
@@ -38,6 +53,8 @@ const bodySchema = z.object({
   conversationId: z.string().uuid(),
   teamId: z.string().uuid().nullable().optional(),
   timezone: z.string().max(64).optional(),
+  /** Page summary from the browser; untrusted, re-checked by resolvePageContext. */
+  context: z.unknown().optional(),
   message: z.object({
     id: z.string().min(1).max(100),
     role: z.literal("user"),
@@ -158,13 +175,20 @@ export async function handleAiChat(request: Request): Promise<Response> {
   if (!(await readAssistantEnabled(db))) return fail(503, "AI_UNAVAILABLE", AI_SETUP_MESSAGE);
 
   let playFinderEnabled = false;
+  let playmakerEnabled = false;
   if (teamId) {
-    const flag = await db.rpc("feature_control_enabled", {
-      _feature_key: "ai_play_search",
-      _team_id: teamId,
-    });
-    playFinderEnabled = !flag.error && flag.data === true;
+    const [finder, maker] = await Promise.all(
+      ["ai_play_search", "ai_playmaker"].map((key) =>
+        db.rpc("feature_control_enabled", { _feature_key: key, _team_id: teamId }),
+      ),
+    );
+    playFinderEnabled = !finder!.error && finder!.data === true;
+    playmakerEnabled = !maker!.error && maker!.data === true;
   }
+  const pageContext =
+    body.context === undefined
+      ? null
+      : await resolvePageContext(db, userId, body.context, teams).catch(() => null);
 
   // Prompt and attachment guards.
   const text = body.message.parts
@@ -248,19 +272,12 @@ export async function handleAiChat(request: Request): Promise<Response> {
     role: "user",
     content: textOf(userParts),
     parts: userParts,
-    metadata: { attachments: files.length, team_id: teamId },
+    metadata: { attachments: files.length, team_id: teamId, page: pageContext?.page ?? null },
   });
   if (saveErr && !/duplicate/i.test(saveErr.message))
     console.error("[ai] could not save user message", saveErr.message);
 
   const messages = [...history, body.message as unknown as UIMessage];
-  const tools = buildAssistantTools({
-    db,
-    userId,
-    conversationId: body.conversationId,
-    selectedTeamId: teamId,
-    playFinderEnabled,
-  });
   const requestType = files.some((f) => f.mediaType === "application/pdf")
     ? "file"
     : files.length
@@ -289,6 +306,23 @@ export async function handleAiChat(request: Request): Promise<Response> {
     }
   };
 
+  const tools = buildAssistantTools({
+    db,
+    userId,
+    conversationId: body.conversationId,
+    selectedTeamId: teamId,
+    playFinderEnabled,
+    playmaker: playmakerEnabled
+      ? {
+          apiKey: config.apiKey,
+          model: config.model,
+          coachText: text,
+          previousSpec: latestPlaySpec(history),
+          logUsage,
+        }
+      : null,
+  });
+
   let modelMessages;
   try {
     modelMessages = await convertToModelMessages(messages, {
@@ -314,6 +348,8 @@ export async function handleAiChat(request: Request): Promise<Response> {
       })),
       currentTeamId: teamId,
       playFinderEnabled,
+      playmakerEnabled,
+      pageContext,
     }),
     messages: modelMessages,
     tools,

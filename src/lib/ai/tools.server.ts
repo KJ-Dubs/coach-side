@@ -14,6 +14,10 @@ import { AI_LIMITS } from "./limits";
 import { findPlaysForCoach } from "@/lib/playFinder.server";
 import { gameDetail, gameResults, PLAYER_SORTS, playerStats, teamStats } from "./gamedayStats";
 import { loadTeamStats } from "./gamedayStats.server";
+import { compilePlaySpec, draftSummary, mirrorSpec, type AiPlayDraft } from "@/lib/aiPlay/compile";
+import { AI_PLAY_LIMITS, type PlaySpec } from "@/lib/aiPlay/spec";
+import { friendlyAiError } from "./config.server";
+import { createPlayDraft } from "./playmaker.server";
 
 type Ctx = {
   db: Db;
@@ -21,7 +25,22 @@ type Ctx = {
   conversationId: string;
   selectedTeamId: string | null;
   playFinderEnabled: boolean;
+  /** AI Playmaker: only present when the feature is on for the selected team. */
+  playmaker?: {
+    apiKey: string;
+    model: string;
+    /** The coach's latest message, so their own basketball terms are always honoured. */
+    coachText: string;
+    /** Latest draft in this conversation, for "change that play" requests. */
+    previousSpec: PlaySpec | null;
+    logUsage: (usage: { inputTokens: number; outputTokens: number; totalTokens: number }, meta: Record<string, unknown>) => Promise<void>;
+  } | null;
 };
+
+export type PlayDraftToolOutput =
+  | { draft: AiPlayDraft }
+  | { clarify: string }
+  | { error: { code: string; message: string; problems?: string[] } };
 
 async function guard<T>(
   fn: () => Promise<T>,
@@ -78,7 +97,7 @@ const statsRange = {
   include_scrimmages: z.boolean().nullable().optional().describe("Include finalized scrimmages. Default false; test/trashed/live games are always excluded."),
 };
 
-export function buildAssistantTools({ db, userId, conversationId, selectedTeamId, playFinderEnabled }: Ctx) {
+export function buildAssistantTools({ db, userId, conversationId, selectedTeamId, playFinderEnabled, playmaker }: Ctx) {
   // One load per team per reply; every load re-checks coach + Complete access.
   const loaded = new Map<string, ReturnType<typeof loadTeamStats>>();
   const stats = (teamId: string | null | undefined) => {
@@ -179,6 +198,52 @@ export function buildAssistantTools({ db, userId, conversationId, selectedTeamId
             optionalQuery: args.optional_query,
             limit: args.limit,
           });
+        }),
+      }),
+    } : {}),
+    ...(playmaker ? {
+      create_play_draft: tool({
+        description: "Create a NEW animated Playmaker play draft from the coach's description (formation, actions, shot), or revise the latest draft in this chat. CoachSide validates it and shows the coach an animated preview card with Save as new play. Nothing is saved and no existing play is touched.",
+        inputSchema: z.object({
+          request: z.string().min(3).max(AI_PLAY_LIMITS.maxRequestChars).describe("The play the coach wants, in their basketball wording, or the change to make to the latest draft."),
+          revise_previous: z.boolean().nullable().optional().describe("True only when changing the latest draft in this chat."),
+          mirror_previous: z.boolean().nullable().optional().describe("True when the coach only wants the latest draft mirrored to the other side of the floor."),
+          attack_basket: z.enum(["left", "right"]).nullable().optional().describe("Only if the coach names the basket to attack on screen."),
+        }),
+        execute: async ({ request, revise_previous, mirror_previous, attack_basket }, options): Promise<PlayDraftToolOutput> => {
+          try {
+            if (mirror_previous && playmaker.previousSpec) {
+              // A mirror is exact geometry, not a new idea: no model call.
+              const mirrored = compilePlaySpec(mirrorSpec(playmaker.previousSpec), {
+                id: crypto.randomUUID(),
+                ...(attack_basket ? { attackBasket: attack_basket } : {}),
+              });
+              if (mirrored.ok) return { draft: mirrored.draft };
+            }
+            const previous = revise_previous ? playmaker.previousSpec : null;
+            // A fresh play must honour the coach's own words; a revision is described by the request.
+            const wording = previous ? request : `${playmaker.coachText.slice(0, AI_PLAY_LIMITS.maxRequestChars)}\n${request}`.trim();
+            const result = await createPlayDraft({
+              apiKey: playmaker.apiKey,
+              model: playmaker.model,
+              request: wording.slice(0, AI_PLAY_LIMITS.maxRequestChars),
+              previous,
+              ...(attack_basket ? { attackBasket: attack_basket } : {}),
+              ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
+            });
+            await playmaker.logUsage(result.usage, { kind: "play_draft", attempts: result.attempts, outcome: result.kind, conversation_id: conversationId });
+            if (result.kind === "draft") return { draft: result.draft };
+            if (result.kind === "clarify") return { clarify: result.question };
+            return { error: { code: "PLAY_NOT_VALID", message: result.message, problems: result.problems } };
+          } catch (e) {
+            console.error("[ai] play draft failed", e instanceof Error ? e.message : e);
+            return { error: { code: "AI_ERROR", message: friendlyAiError(e) } };
+          }
+        },
+        // The model only needs the outcome, never the geometry.
+        toModelOutput: ({ output }) => ({
+          type: "json" as const,
+          value: "draft" in output ? draftSummary(output.draft) : "clarify" in output ? { ask_the_coach: output.clarify } : { error: output.error.message },
         }),
       }),
     } : {}),

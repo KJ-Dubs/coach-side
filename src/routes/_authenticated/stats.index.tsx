@@ -11,6 +11,7 @@ import { aggregateTeam, fmtPct, fmtPer, fmtSplit, gameResult, gameScore, groupBy
 import { useCurrentTeam } from "@/lib/teamContext";
 import { seasonSwitch } from "@/lib/statsTeamSelect";
 import { TeamSelect } from "@/components/stats/TeamSelect";
+import { useAiPageContext } from "@/lib/aiPageContext";
 
 export const Route = createFileRoute("/_authenticated/stats/")({
   staticData: { sitemap: false },
@@ -83,6 +84,10 @@ function StatsOverview() {
   );
   const recent = [...officialGames].sort((a, b) => b.game_date.localeCompare(a.game_date)).slice(0, 5);
   const selectedPlayer = roster.data?.find((player) => player.id === playerId) ?? null;
+  useAiPageContext(
+    { page: "stats_overview", teamId, scope, ...(scope === "player" && playerId ? { playerIds: [playerId] } : {}) },
+    { team: team?.name ?? null, players: scope === "player" && selectedPlayer ? `#${selectedPlayer.jersey} ${selectedPlayer.name}` : null },
+  );
   const selectedPlayerIds = useMemo(() => scope === "team" ? null : playerId ? [playerId] : [], [scope, playerId]);
   const shootingTitle = scope === "team"
     ? `Shooting Efficiency · ${team?.name ?? "Team"}`

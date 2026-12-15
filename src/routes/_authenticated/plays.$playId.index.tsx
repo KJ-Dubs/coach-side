@@ -1,3 +1,4 @@
+import { useAiPageContext } from "@/lib/aiPageContext";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -236,6 +237,11 @@ function PlayDesignerPage() {
   const nextMainSeq =
     Math.max(0, ...(frame?.actions.filter((a) => !a.option).map((a) => a.seq) ?? [])) + 1;
   const seqNumber = activeStep?.seq ?? nextMainSeq;
+  // The assistant gets the play's id and selected step only; it reads the saved play itself.
+  useAiPageContext(
+    play.data ? { page: "playmaker", playId, teamId: play.data.team_id, ...(seqNumber >= 1 ? { sequence: Math.min(200, seqNumber) } : {}) } : null,
+    { play: play.data?.name ?? null },
+  );
   const projected = activeStep ? sampleStep(activeStep, "show", 0) : mainEndState(frame);
   const branchGroup = optionGroups.find((g) => g.group === activeStep?.option?.group) ?? null;
   const branchKey = activeStep?.option?.key ?? null;
