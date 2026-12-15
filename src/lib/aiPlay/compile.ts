@@ -19,24 +19,48 @@ import {
   landmarkPoint,
   mirrorLandmark,
   shotZoneAt,
-  spotFt,
   type LandmarkId,
   type Point,
 } from "./landmarks";
-import { PLAYER_IDS, type PlayerId, type PlaySpec, type SpecAction } from "./spec";
+import {
+  SCREEN_CONTACT_FT,
+  SLIP_SHOW_FT,
+  STAGGER_STEP_FT,
+  aroundBodies,
+  assumedDefender,
+  dribbleHook,
+  hipSpot,
+  laneSpot,
+  lateralFt,
+  screenPath,
+  zoneDefenders,
+} from "./screens";
+import { PLAYER_IDS, type PlayerId, type PlaySpec, type ScreenKind, type SpecAction } from "./spec";
 
 /** Closest two players may finish a step (feet). */
 export const MIN_GAP_FT = 2.5;
 /** Shorter than this is not a visible movement (feet). */
 export const MIN_MOVE_FT = 2;
-/** How far from a teammate a screen or handoff meeting point sits (feet). */
+/** How far from a teammate a handoff meeting point (and a pre-intent draft's screen) sits (feet). */
 export const SCREEN_GAP_FT = 3.5;
 /** A handoff receiver must finish this close to the handler (feet). */
 export const HANDOFF_REACH_FT = 7;
 
 const BALL_TYPES = new Set(["pass", "handoff", "shot"]);
+const MOVE_TYPES = new Set(["cut", "curl", "move"]);
+const BALL_SCREEN_KINDS = new Set<ScreenKind>(["on_ball", "reject", "slip", "ghost"]);
 
 export type AiPlayStep = { seq: number; cue: string; moves: string[] };
+
+/** What the coach's own words pin down, checked on every attempt. */
+export type RequestConstraints = {
+  /** Player who must take the shot. */
+  shooter?: PlayerId;
+  /** Landmark the named action must be run from (the ball is there when the ball screen comes). */
+  spot?: LandmarkId;
+  /** Side of the floor the named action must be run on. */
+  side?: "left" | "right";
+};
 
 export type AiPlayDraft = {
   /** Also the id the play gets when saved, so a retried save cannot create a second play. */
@@ -52,6 +76,8 @@ export type AiPlayDraft = {
   index: PlayIndex;
   terms: { id: string; name: string }[];
   shot: { zone: Zone; label: string; player: PlayerId; spot: string } | null;
+  /** How the defenders on the diagram were placed and what they do; absent on older drafts. */
+  defenseNote?: string;
 };
 
 export type CompileResult = { ok: true; draft: AiPlayDraft } | { ok: false; issues: string[] };
@@ -95,31 +121,35 @@ const DEFENSE_INDEX: Record<PlaySpec["defense"], string | null> = {
   "1-3-1": "1-3-1 zone",
 };
 const START_FORMATIONS = ["five_out", "four_out_1_in", "three_out_2_in", "box", "stack", "diamond", "one_four_high", "one_four_low"];
-const SCREEN_TERMS = ["down_screen", "flare", "back_screen", "cross_screen", "elevator", "screen_the_screener", "stagger", "zipper", "floppy", "flex", "iverson"];
-const BALL_SCREEN_TERMS = ["pick_and_roll", "pick_and_pop", "spain_pnr", "short_roll"];
+const SCREEN_TERMS = ["down_screen", "flare", "back_screen", "cross_screen", "elevator", "screen_the_screener", "stagger", "zipper", "floppy", "flex", "iverson", "off_ball_screen"];
+const BALL_SCREEN_TERMS = ["pick_and_roll", "pick_and_pop", "short_roll", "on_ball_screen"];
 
-/** Fixed zone shells in feet from the attacked baseline / the offense's left sideline. */
-const ZONE_SHELLS: Record<"2-3" | "3-2" | "1-3-1", [number, number][]> = {
-  "2-3": [[21, 18], [21, 32], [8, 10], [6, 25], [8, 40]],
-  "3-2": [[22, 25], [19, 10], [19, 40], [8, 18], [8, 32]],
-  "1-3-1": [[24, 25], [17, 10], [15, 25], [17, 40], [4, 25]],
-};
-
-function defenseTokens(defense: PlaySpec["defense"], start: Record<PlayerId, Point>): PlayToken[] {
+/** Still defenders for drafts made before screens carried intent, placed as they always were. */
+function legacyDefenseTokens(defense: PlaySpec["defense"], start: Record<PlayerId, Point>): PlayToken[] {
   if (defense === "none") return [];
   const spots: Point[] =
     defense === "man"
       ? PLAYER_IDS.map((p) => meetingPoint(start[p], RIM_POINT, Math.min(4, Math.max(1.5, feetBetween(start[p], RIM_POINT) / 2))))
-      : ZONE_SHELLS[defense].map(([b, l]) => spotFt(b, l));
+      : zoneDefenders(defense);
   return spots.map((s, i) => ({ id: `d${i + 1}`, label: String(i + 1), x: s.x, y: s.y, ball: false, team: "defense" as const }));
 }
 
 type Snapshot = { pos: Record<PlayerId, Point>; ball: PlayerId | null };
-type Happened = { phase: number; type: SpecAction["type"]; player: PlayerId; target: PlayerId | null; end: Point | null; ballOwnerAtStart: PlayerId | null };
+type Happened = {
+  phase: number;
+  type: SpecAction["type"];
+  /** Set on screens (also on a slip or ghost, which is drawn as a cut because no screen is set). */
+  kind: ScreenKind | null;
+  player: PlayerId;
+  target: PlayerId | null;
+  end: Point | null;
+  ballOwnerAtStart: PlayerId | null;
+};
 
 const near = (a: Point, id: LandmarkId, ft = 3) => feetBetween(a, landmarkPoint(id)) <= ft;
 const anyoneAt = (s: Snapshot, id: LandmarkId) => PLAYER_IDS.find((p) => near(s.pos[p], id)) ?? null;
 const whereLabel = (p: Point, known: LandmarkId | null) => (known ? landmarkLabel(known) : `the ${ZONE_LABEL[shotZoneAt(p)].toLowerCase()} area`);
+const atRim = (p: Point) => ["rim", "paint"].includes(shotZoneAt(p));
 
 /** Requirement checks tied to glossary entries, so a named concept is actually drawn. */
 function termIssues(
@@ -129,6 +159,7 @@ function termIssues(
   snaps: Snapshot[],
   events: Happened[],
   shotZone: Zone | null,
+  strict: boolean,
 ): string[] {
   const out: string[] = [];
   const has = (id: string) => termIds.includes(id);
@@ -171,26 +202,51 @@ function termIssues(
       out.push(`The coach asked for a ${ZONE_LABEL[zone]} shot, but the shot is taken from the ${ZONE_LABEL[shotZone]} zone. The shooter must have the ball at a ${ZONE_LABEL[zone]} landmark before shooting.`);
   }
 
-  const ballScreens = events.filter((e) => e.type === "screen" && e.target !== null && e.target === e.ballOwnerAtStart);
-  if (BALL_SCREEN_TERMS.some(has) && !ballScreens.length)
-    out.push("A ball screen is required: one player uses a screen action with target set to the player who has the ball, and the ball handler dribbles off it in the next step.");
-  const after = (screens: Happened[], test: (p: Point) => boolean) =>
-    screens.some((s) => events.some((e) => e.phase > s.phase && e.player === s.player && e.end && e.type !== "screen" && test(e.end)));
-  if (has("pick_and_roll") && ballScreens.length && !after(ballScreens, (p) => ["rim", "paint"].includes(shotZoneAt(p))))
+  const screens = events.filter((e) => e.type === "screen");
+  const ballScreens = screens.filter((e) => e.kind === "on_ball");
+  const shows = screens.filter((e) => e.kind === "slip" || e.kind === "ghost" || e.kind === "reject");
+  const counterNamed = has("slip") || has("ghost") || has("reject");
+  if (BALL_SCREEN_TERMS.some(has) && !ballScreens.length && !(counterNamed && shows.length))
+    out.push("A ball screen is required: one player uses a screen action (screen_kind on_ball) with target set to the player who has the ball, and the ball handler dribbles off it in the next step.");
+  const after = (list: Happened[], test: (p: Point) => boolean) =>
+    list.some((s) => events.some((e) => e.phase > s.phase && e.player === s.player && e.end && e.type !== "screen" && test(e.end)));
+  if (has("pick_and_roll") && ballScreens.length && !after(ballScreens, atRim))
     out.push("Pick and roll: after the ball screen, the screener must cut toward the rim (rim, mid_lane or a dunker spot).");
   if (has("pick_and_pop") && ballScreens.length && !after(ballScreens, (p) => shotZoneAt(p).endsWith("3")))
     out.push("Pick and pop: after the ball screen, the screener must move out behind the arc (top, a slot or a wing).");
 
+  if (strict) {
+    if (has("slip") && !screens.some((e) => e.kind === "slip"))
+      out.push("The coach asked for a slip: one player uses a screen action with screen_kind slip (he only shows the screen), then cuts to the rim in the very next step.");
+    if (has("ghost") && !screens.some((e) => e.kind === "ghost"))
+      out.push("The coach asked for a ghost screen: one player uses a screen action with screen_kind ghost, then moves out behind the arc in the very next step.");
+    if (has("reject") && !screens.some((e) => e.kind === "reject"))
+      out.push("The coach asked to reject the screen: use screen_kind reject and have the ball handler dribble away from the screen in the next step.");
+    if (has("back_screen") && !screens.some((e) => e.kind === "back"))
+      out.push("The coach asked for a back screen: use a screen action with screen_kind back; the target then cuts to the rim in the next step.");
+    if (has("spain_pnr")) {
+      const ok = screens.some(
+        (a) =>
+          (a.kind === "on_ball" || a.kind === "slip") &&
+          a.target !== null &&
+          a.target === a.ballOwnerAtStart &&
+          screens.some((b) => b.kind === "back" && b.target === a.player && b.player !== a.target && b.phase >= a.phase),
+      );
+      if (!ok)
+        out.push("Spain needs BOTH parts: (1) one player sets a ball screen the handler dribbles off (screen_kind on_ball) or shows and slips it (screen_kind slip), and (2) a THIRD player sets a back screen (screen_kind back, target = that first screener) on the first screener's defender, in the same step as the ball screen or slip show, so the first screener dives to the rim behind it in the next step.");
+    }
+  }
+
   if (has("dho") && !events.some((e) => e.type === "handoff"))
     out.push("A dribble handoff is required: the ball handler dribbles toward a teammate, then uses a handoff action to that teammate.");
-  const screens = events.filter((e) => e.type === "screen");
-  if (SCREEN_TERMS.some(has) && !screens.length) out.push("The requested action needs at least one off-ball screen action.");
+  const offBall = strict ? screens.filter((e) => e.kind === "off_ball" || e.kind === "back") : screens;
+  if (SCREEN_TERMS.some(has) && !offBall.length) out.push("The requested action needs at least one off-ball screen action (screen_kind off_ball or back).");
   if (has("stagger")) {
-    const ok = screens.some((a) => screens.some((b) => b.player !== a.player && Math.abs(b.phase - a.phase) <= 1));
-    if (!ok) out.push("A stagger needs two different players setting screens in the same step or in back-to-back steps for the same cutter.");
+    const ok = offBall.some((a) => offBall.some((b) => b.player !== a.player && b.target === a.target && Math.abs(b.phase - a.phase) <= 1));
+    if (!ok) out.push("A stagger needs two different players setting screens for the same cutter in the same step, before the cutter goes.");
   }
   if ((has("backdoor") || has("basket_cut") || has("ucla") || has("give_and_go")) &&
-    !events.some((e) => (e.type === "cut" || e.type === "curl") && e.end && ["rim", "paint"].includes(shotZoneAt(e.end))))
+    !events.some((e) => (e.type === "cut" || e.type === "curl") && e.end && atRim(e.end)))
     out.push("The requested cut must finish at the rim (rim, mid_lane or a dunker spot).");
 
   for (const [id, defense] of Object.entries(DEFENSE_TERM)) {
@@ -206,14 +262,35 @@ function termIssues(
   return out;
 }
 
+/** What the coach's own words pinned down: who shoots and where the named action is run. */
+function constraintIssues(c: RequestConstraints, snaps: Snapshot[], events: Happened[], shooter: PlayerId | null): string[] {
+  const out: string[] = [];
+  if (c.shooter && shooter && shooter !== c.shooter)
+    out.push(`The coach asked for player ${c.shooter} to take the shot, but player ${shooter} shoots. Get the ball to player ${c.shooter} and have player ${c.shooter} shoot.`);
+  if (!c.spot && !c.side) return out;
+  const fits = (p: Point) => (c.spot ? near(p, c.spot) : c.side === "left" ? p.y < 0.5 - 1e-3 : p.y > 0.5 + 1e-3);
+  const where = c.spot ? `at ${c.spot}` : `on the ${c.side} side of the floor`;
+  const shows = events.filter((e) => e.type === "screen" && e.kind && BALL_SCREEN_KINDS.has(e.kind) && e.target);
+  if (shows.length) {
+    // A named spot can also be where the shot comes from ("corner three from the left corner").
+    if (!shows.some((e) => fits(snaps[e.phase]!.pos[e.target!])) && !(shooter && fits(snaps.at(-1)!.pos[shooter])))
+      out.push(`The coach asked for the action ${where}: the ball handler must have the ball ${where} when the ball screen (or slip) comes. Start the ball handler there or dribble there first; do not run it from the top.`);
+  } else if (!snaps.some((s) => s.ball && fits(s.pos[s.ball])) && !(shooter && fits(snaps.at(-1)!.pos[shooter]))) {
+    out.push(`The coach asked for the action ${where}: the ball must be ${where} when the main action happens.`);
+  }
+  return out;
+}
+
 function buildIndex(termIds: string[], spec: PlaySpec, events: Happened[], shotZone: Zone | null): PlayIndex {
   const pick = <T extends string>(allowed: readonly T[], values: (string | undefined | null)[]) => [
     ...new Set(values.filter((v): v is T => !!v && (allowed as readonly string[]).includes(v))),
   ];
   const terms = termIds.map(glossaryTerm).filter((t) => !!t);
   const derived: string[] = [];
-  if (events.some((e) => e.type === "screen" && e.target !== null && e.target === e.ballOwnerAtStart)) derived.push("Ball screen");
-  if (events.some((e) => e.type === "screen" && e.target !== e.ballOwnerAtStart)) derived.push("Off-ball screen");
+  const screens = events.filter((e) => e.type === "screen");
+  if (screens.some((e) => e.kind && BALL_SCREEN_KINDS.has(e.kind))) derived.push("Ball screen");
+  if (screens.some((e) => e.kind === "off_ball" || e.kind === "back")) derived.push("Off-ball screen");
+  if (screens.some((e) => e.kind === "slip")) derived.push("Slip");
   if (events.some((e) => e.type === "dribble")) derived.push("Dribble drive");
   if (events.some((e) => e.type === "cut" || e.type === "curl")) derived.push("Cut");
   const shotOutcome = shotZone
@@ -230,9 +307,29 @@ function buildIndex(termIds: string[], spec: PlaySpec, events: Happened[], shotZ
   };
 }
 
+type Dest = {
+  points: Point[];
+  end: Point;
+  spot: LandmarkId | null;
+  type: PlayAction["type"];
+  target: PlayerId | null;
+  kind: ScreenKind | null;
+  auto?: boolean;
+  text?: string;
+};
+/** A screen that has been set (or shown) and the step its teammate uses it in. */
+type SetScreen = { phase: number; screener: PlayerId; target: PlayerId; kind: ScreenKind; spot: Point; defender: Point; usePhase: number | null };
+
 export function compilePlaySpec(
   spec: PlaySpec,
-  opts: { id: string; attackBasket?: "left" | "right"; requiredTermIds?: string[] },
+  opts: {
+    id: string;
+    attackBasket?: "left" | "right";
+    requiredTermIds?: string[];
+    /** New model output must say what every screen is for; older drafts without intent still recompile as they were. */
+    requireScreenIntent?: boolean;
+    constraints?: RequestConstraints;
+  },
 ): CompileResult {
   const issues: string[] = [];
 
@@ -267,6 +364,24 @@ export function compilePlaySpec(
     ball: p === spec.ball,
     team: "offense" as const,
   }));
+
+  /** Screens carry intent: positions come from the defender and the route. Older drafts keep their original placement. */
+  const strict = !!opts.requireScreenIntent || spec.phases.some((ph) => ph.actions.some((a) => a.type === "screen" && !!a.screen_kind));
+  const zone = spec.defense !== "none" && spec.defense !== "man" ? zoneDefenders(spec.defense) : null;
+  // Assumed man defenders: always modelled, drawn only when the coach named man defense or a screen is set on them.
+  const defPos = {} as Record<PlayerId, Point>;
+  for (const p of PLAYER_IDS) defPos[p] = assumedDefender(pos[p], p === spec.ball);
+  const defStart = { ...defPos };
+  const defMoves: { seq: number; p: PlayerId; from: Point; to: Point }[] = [];
+  const shownDef = new Set<PlayerId>();
+  const setScreens: SetScreen[] = [];
+  const nextAct = (player: PlayerId, after: number) => {
+    for (let j = after + 1; j < spec.phases.length; j++) {
+      const a = spec.phases[j]!.actions.find((x) => x.player === player);
+      if (a) return { j, a };
+    }
+    return null;
+  };
 
   let ball: PlayerId | null = spec.ball;
   const actions: PlayAction[] = [];
@@ -305,7 +420,8 @@ export function compilePlaySpec(
     if (ballActs.length > 1)
       issues.push(`${tag}: only one pass, handoff or shot can happen in a step. Move the later one to the next step.`);
 
-    const dest = new Map<PlayerId, { end: Point; spot: LandmarkId | null; type: PlayAction["type"]; target: PlayerId | null; auto?: boolean }>();
+    const dest = new Map<PlayerId, Dest>();
+    const pending: SpecAction[] = [];
     for (const a of once) {
       if (BALL_TYPES.has(a.type)) continue;
       const hasBall = startBall === a.player;
@@ -315,6 +431,10 @@ export function compilePlaySpec(
       }
       if (a.type !== "dribble" && hasBall) {
         issues.push(`${tag}: player ${a.player} has the ball, so use dribble, pass, handoff or shot instead of ${a.type}.`);
+        continue;
+      }
+      if (a.type === "screen" && strict) {
+        pending.push(a);
         continue;
       }
       let end: Point | null = null;
@@ -328,7 +448,15 @@ export function compilePlaySpec(
         issues.push(`${tag}: player ${a.player} is already at ${a.to ?? "that spot"}. Remove the action or choose a different landmark.`);
         continue;
       }
-      dest.set(a.player, { end, spot: a.to, type: a.type, target: a.type === "screen" ? a.target : null });
+      const screen = a.type === "screen";
+      dest.set(a.player, {
+        points: [{ ...start[a.player] }, { ...end }],
+        end,
+        spot: a.to,
+        type: a.type,
+        target: screen ? a.target : null,
+        kind: screen ? (a.target !== null && a.target === startBall ? "on_ball" : "off_ball") : null,
+      });
     }
 
     const b = ballActs[0];
@@ -349,7 +477,8 @@ export function compilePlaySpec(
           if (!planned) {
             // The receiver comes to the ball: a real, visible cut.
             const end = meetingPoint(start[b.player], start[b.target], SCREEN_GAP_FT);
-            if (feetBetween(end, start[b.target]) >= MIN_MOVE_FT) dest.set(b.target, { end, spot: null, type: "cut", target: null, auto: true });
+            if (feetBetween(end, start[b.target]) >= MIN_MOVE_FT)
+              dest.set(b.target, { points: [{ ...start[b.target] }, end], end, spot: null, type: "cut", target: null, kind: null, auto: true });
           } else if (feetBetween(planned.end, start[b.player]) > HANDOFF_REACH_FT) {
             issues.push(`${tag}: a handoff needs player ${b.target} to finish next to player ${b.player}. Leave player ${b.target} without a movement so they come to the ball, or use a pass.`);
           }
@@ -357,20 +486,193 @@ export function compilePlaySpec(
         transfer = { type, from: b.player, to: b.target };
       }
     }
+    const endBall: PlayerId | null = transfer ? transfer.to : shot ? null : startBall;
+    const posEnd = { ...start };
+    for (const [p, d] of dest) posEnd[p] = d.end;
+    const label = (d: Dest) => (d.spot ? landmarkLabel(d.spot) : "open floor");
+
+    // A teammate using a screen set earlier: the route bends around the screener and the screened defender is held up.
+    const caught = new Map<PlayerId, PlayerId>();
+    for (const [p, d] of dest) {
+      if (d.type === "screen" || d.auto) continue;
+      const own = setScreens.find((s) => s.screener === p && s.phase === i - 1 && (s.kind === "slip" || s.kind === "ghost"));
+      if (own) d.text = own.kind === "slip" ? `${p} slips to the ${label(d)} before any contact` : `${p} ghosts out to the ${label(d)}`;
+      const mine = setScreens.filter((s) => s.usePhase === i && s.target === p);
+      const first = mine[0];
+      if (!first) continue;
+      if (first.kind === "on_ball") {
+        const hook = dribbleHook(start[p], first.defender, first.spot);
+        if (feetBetween(hook, start[p]) >= 2 && feetBetween(hook, d.end) >= 2) d.points = [{ ...start[p] }, hook, { ...d.end }];
+        d.text = `${p} dribbles off ${first.screener}'s screen to the ${label(d)}`;
+        caught.set(p, first.screener);
+      } else if (first.kind === "reject") {
+        d.text = `${p} rejects ${first.screener}'s screen and drives to the ${label(d)}`;
+      } else {
+        const bend = aroundBodies(start[p], d.end, [...mine.map((s) => s.spot), first.defender], start[startBall ?? p]);
+        if (bend) d.points = [{ ...start[p] }, bend, { ...d.end }];
+        // A two-point curl is drawn with a fixed-side bend that could swing through the screen; keep the route explicit.
+        else if (d.type === "curl") d.points = [{ ...start[p] }, { x: (start[p].x + d.end.x) / 2, y: (start[p].y + d.end.y) / 2 }, { ...d.end }];
+        const by = mine.map((s) => s.screener).join(" and ");
+        d.text = own
+          ? `${d.text} behind ${by}'s back screen`
+          : `${p} ${d.type === "curl" ? "curls" : d.type === "cut" ? "cuts" : "moves"} off ${by}'s screen${mine.length > 1 ? "s" : ""} to the ${label(d)}`;
+        caught.set(p, first.screener);
+      }
+    }
+
+    const defNotes: string[] = [];
+    const follow = (p: PlayerId) => {
+      if (zone) return;
+      const by = caught.get(p);
+      if (by) {
+        defNotes.push(`X${p} is held up by ${by}'s screen`);
+        return;
+      }
+      const want = assumedDefender(posEnd[p], endBall === p);
+      if (feetBetween(defPos[p], want) >= 1.5) {
+        defMoves.push({ seq, p, from: { ...defPos[p] }, to: want });
+        defPos[p] = want;
+      }
+    };
+    const screeners = new Set(pending.map((a) => a.player));
+    for (const p of PLAYER_IDS) if (!screeners.has(p)) follow(p);
+
+    /** The defender a screen for `t` is set on: the zone defender in the way, or t's own man. */
+    const defenderOf = (t: PlayerId, ref: Point, onBall: boolean): { at: Point; name: string } => {
+      if (zone) {
+        let best = 0;
+        zone.forEach((z, k) => {
+          if (feetBetween(z, ref) < feetBetween(zone[best]!, ref)) best = k;
+        });
+        if (!onBall || feetBetween(zone[best]!, ref) <= 10) return { at: zone[best]!, name: `zone defender X${best + 1}` };
+        return { at: assumedDefender(ref, true), name: "the nearest defender" };
+      }
+      shownDef.add(t);
+      return { at: defPos[t], name: `X${t}` };
+    };
+
+    const place = (a: SpecAction) => {
+      const s = a.player;
+      const t = a.target;
+      if (!t || t === s) {
+        issues.push(`${tag}: the screen by player ${s} needs target = the teammate it frees (the ball handler for a ball screen).`);
+        return;
+      }
+      const kind = a.screen_kind;
+      if (!kind) {
+        issues.push(`${tag}: the screen by player ${s} needs screen_kind: on_ball (ball handler dribbles off it), reject, slip, ghost, off_ball (frees a cutter) or back (cutter goes to the rim).`);
+        return;
+      }
+      if (caught.has(t)) {
+        // The defender is held up behind the play this step, so a screen "on him" would be set where nobody is going.
+        issues.push(`${tag}: player ${t} is already running off a screen in this step, so player ${s}'s screen would be set behind the play. Set every screen for player ${t} in ONE step while player ${t} stands still (a stagger is two screeners in the same step), then send player ${t} in the next step.`);
+        return;
+      }
+      const tHasBall = endBall === t;
+      const tNext = nextAct(t, i);
+      const sNext = nextAct(s, i);
+      const still = (j: number) => !sNext || sNext.j >= j;
+      const moving = (x: { j: number; a: SpecAction } | null) => (x && MOVE_TYPES.has(x.a.type) && x.a.to ? { j: x.j, to: landmarkPoint(x.a.to) } : null);
+      const drib = tNext && tNext.a.type === "dribble" && tNext.a.to ? { j: tNext.j, to: landmarkPoint(tNext.a.to), id: tNext.a.to } : null;
+      let spot: Point;
+      let who: { at: Point; name: string };
+      let usePhase: number | null = null;
+      let text: string;
+
+      if (kind === "on_ball" || kind === "reject") {
+        who = defenderOf(t, posEnd[t], true);
+        const used = drib && drib.j <= i + 2 && still(drib.j) ? drib : null;
+        if (!tHasBall) {
+          issues.push(`${tag}: screen_kind ${kind} is a ball screen, but player ${t} does not have the ball${endBall ? ` (player ${endBall} does)` : ""}. Target the ball handler, or use off_ball / back for a player without the ball.`);
+        } else if (!used) {
+          issues.push(
+            kind === "on_ball"
+              ? `${tag}: player ${s} sets a ball screen for player ${t}, but player ${t} never dribbles off it${drib && !still(drib.j) ? ` before player ${s} leaves` : ""}. A ball screen is only real when the handler DRIBBLES past it in the next step (a pass is not a dribble) while the screener stands still. Either add that dribble, or, if player ${t} stays and passes, change screen_kind to slip (player ${s} only shows the screen and cuts to the rim next step) or ghost (pops out).`
+              : `${tag}: a rejected screen needs player ${t} to dribble away from it in the next step.`,
+          );
+        }
+        spot = hipSpot({ handler: posEnd[t], defender: who.at, toward: used?.to ?? null, from: start[s], gap: SCREEN_CONTACT_FT, opposite: kind === "reject" });
+        if (used) {
+          usePhase = used.j;
+          if (kind === "reject" && !(lateralFt(posEnd[t], who.at, used.to) * lateralFt(posEnd[t], who.at, spot) < 0 && Math.abs(lateralFt(posEnd[t], who.at, used.to)) >= 3))
+            issues.push(`${tag}: to reject the screen, player ${t} must dribble clearly to the other side of the defender (not ${used.id}).`);
+        }
+        text = kind === "on_ball"
+          ? `${s} sets a ball screen on ${who.name}, on the side ${t} attacks`
+          : `${s} sets a ball screen on ${who.name} that ${t} will reject`;
+      } else if (kind === "slip" || kind === "ghost") {
+        who = defenderOf(t, posEnd[t], tHasBall);
+        const go = moving(sNext);
+        const fine = go && go.j === i + 1 && (kind === "slip" ? atRim(go.to) : shotZoneAt(go.to).endsWith("3"));
+        if (!fine)
+          issues.push(
+            kind === "slip"
+              ? `${tag}: player ${s} slips the screen, so in the very next step player ${s} must cut to the rim (rim, mid_lane or a dunker spot) before making contact.`
+              : `${tag}: player ${s} ghosts the screen, so in the very next step player ${s} must move out behind the arc (top, a slot, a wing or a corner).`,
+          );
+        spot = tHasBall
+          ? hipSpot({ handler: posEnd[t], defender: who.at, toward: drib?.to ?? null, from: start[s], gap: SLIP_SHOW_FT })
+          : laneSpot({ defender: who.at, dest: moving(tNext)?.to ?? null, from: start[s], gap: SLIP_SHOW_FT });
+        text = `${s} shows a screen on ${who.name} without setting it`;
+      } else {
+        const cut = moving(tNext);
+        const used = cut && cut.j <= i + 2 && still(cut.j) ? cut : null;
+        who = defenderOf(t, used ? { x: (posEnd[t].x + used.to.x) / 2, y: (posEnd[t].y + used.to.y) / 2 } : posEnd[t], false);
+        if (tHasBall) {
+          issues.push(`${tag}: screen_kind ${kind} is for a player WITHOUT the ball, but player ${t} has it. Use on_ball (and have player ${t} dribble off it) or slip.`);
+        } else if (!used) {
+          issues.push(`${tag}: player ${s} screens for player ${t}, but player ${t} does not use it. In the next step player ${t} must cut, curl or move past the screen${kind === "back" ? " to the rim" : " toward the shot or the basket"} while player ${s} stands still; otherwise remove the screen.`);
+        } else if (kind === "back" && !atRim(used.to)) {
+          issues.push(`${tag}: a back screen sends the cutter to the basket: player ${t} must cut to rim, mid_lane or a dunker spot next. For a cut away from the basket use screen_kind off_ball.`);
+        }
+        if (used) usePhase = used.j;
+        const stacked = setScreens.filter((x) => x.target === t && x.usePhase !== null && x.usePhase === usePhase && (x.kind === "off_ball" || x.kind === "back")).length;
+        spot = laneSpot({ defender: who.at, dest: used?.to ?? null, from: start[s], gap: SCREEN_CONTACT_FT + STAGGER_STEP_FT * stacked, cutter: posEnd[t] });
+        text = kind === "back"
+          ? `${s} back-screens ${who.name} on the basket side to free ${t}`
+          : `${s} screens ${who.name} in the path of ${t}'s cut`;
+      }
+
+      if (feetBetween(spot, start[s]) < MIN_MOVE_FT) {
+        issues.push(`${tag}: player ${s} is already standing where that screen is set. Start player ${s} somewhere else or remove the screen.`);
+        return;
+      }
+      const shown = kind === "slip" || kind === "ghost";
+      dest.set(s, {
+        points: shown ? [{ ...start[s] }, spot] : screenPath(start[s], spot, who.at),
+        end: spot,
+        spot: null,
+        type: shown ? "cut" : "screen",
+        target: t,
+        kind,
+        text,
+      });
+      posEnd[s] = spot;
+      setScreens.push({ phase: i, screener: s, target: t, kind, spot, defender: who.at, usePhase });
+      follow(s);
+    };
+    // Ball screens first, then screens for players who are not themselves still arriving to screen.
+    const order = (a: SpecAction) => (a.screen_kind && BALL_SCREEN_KINDS.has(a.screen_kind) ? 0 : a.target && screeners.has(a.target) ? 1 : 2);
+    const ballFirst = pending.filter((a) => order(a) === 0);
+    const rest = pending.filter((a) => order(a) !== 0);
+    for (const a of ballFirst) place(a);
+    const placed = new Set(ballFirst.map((a) => a.player));
+    for (const a of [...rest.filter((x) => !x.target || !screeners.has(x.target) || placed.has(x.target)), ...rest.filter((x) => !!x.target && screeners.has(x.target) && !placed.has(x.target))]) place(a);
 
     for (const p of PLAYER_IDS) {
       const d = dest.get(p);
       if (!d) continue;
-      add({ type: d.type, points: [{ ...start[p] }, { ...d.end }], actor: tokenId(p) });
-      events.push({ phase: seq, type: d.type as SpecAction["type"], player: p, target: d.target, end: d.end, ballOwnerAtStart: startBall });
+      add({ type: d.type, points: d.points.map((q) => ({ ...q })), actor: tokenId(p) });
+      events.push({ phase: seq, type: d.kind ? "screen" : (d.type as SpecAction["type"]), kind: d.kind, player: p, target: d.target, end: d.end, ballOwnerAtStart: d.kind && strict ? endBall : startBall });
       const where = d.spot ? landmarkLabel(d.spot) : d.target ? `player ${d.target}` : "the ball";
       moves.push(
-        d.type === "screen"
-          ? d.target ? `${p} screens for ${d.target}${d.spot ? ` at the ${where}` : ""}` : `${p} sets a screen at the ${where}`
-          : d.type === "dribble" ? `${p} dribbles to the ${where}`
-          : d.type === "curl" ? `${p} curls to the ${where}`
-          : d.auto ? `${p} comes to the ball`
-          : `${p} ${d.type === "cut" ? "cuts" : "moves"} to the ${where}`,
+        d.text ??
+          (d.type === "screen"
+            ? d.target ? `${p} screens for ${d.target}${d.spot ? ` at the ${where}` : ""}` : `${p} sets a screen at the ${where}`
+            : d.type === "dribble" ? `${p} dribbles to the ${where}`
+            : d.type === "curl" ? `${p} curls to the ${where}`
+            : d.auto ? `${p} comes to the ball`
+            : `${p} ${d.type === "cut" ? "cuts" : "moves"} to the ${where}`),
       );
       pos[p] = { ...d.end };
       at[p] = d.spot;
@@ -382,17 +684,18 @@ export function compilePlaySpec(
           ? { type: "pass", points: [{ ...start[transfer.from] }, end], actor: tokenId(transfer.from), target: tokenId(transfer.to), transfersBall: true, passTo: "receiver" }
           : { type: "handoff", points: [{ ...start[transfer.from] }, end], actor: tokenId(transfer.from), target: tokenId(transfer.to), transfersBall: true },
       );
-      events.push({ phase: seq, type: transfer.type, player: transfer.from, target: transfer.to, end, ballOwnerAtStart: startBall });
+      events.push({ phase: seq, type: transfer.type, kind: null, player: transfer.from, target: transfer.to, end, ballOwnerAtStart: startBall });
       moves.push(`${transfer.from} ${transfer.type === "pass" ? "passes" : "hands off"} to ${transfer.to}`);
       ball = transfer.to;
     }
     if (shot && b) {
       add({ type: "shot", points: [{ ...start[b.player] }, { ...RIM_POINT }], actor: tokenId(b.player) });
-      events.push({ phase: seq, type: "shot", player: b.player, target: null, end: null, ballOwnerAtStart: startBall });
+      events.push({ phase: seq, type: "shot", kind: null, player: b.player, target: null, end: null, ballOwnerAtStart: startBall });
       moves.push(`${b.player} shoots from the ${whereLabel(start[b.player], at[b.player])}`);
       shooter = b.player;
       ball = null;
     }
+    moves.push(...defNotes);
 
     for (let x = 0; x < PLAYER_IDS.length; x++)
       for (let y = x + 1; y < PLAYER_IDS.length; y++) {
@@ -414,9 +717,32 @@ export function compilePlaySpec(
     issues.push(`intended_shot is ${spec.intended_shot}, but player ${shotBy} shoots from the ${ZONE_LABEL[shotZone]} zone${at[shotBy] ? ` (${at[shotBy]})` : ""}. Get the ball to a player standing at a matching landmark, then shoot.`);
 
   const termIds = [...new Set([...(opts.requiredTermIds ?? []), ...spec.terms])].filter((id) => !!glossaryTerm(id));
-  issues.push(...termIssues(termIds, spec, startSpot, snaps, events, shotZone));
+  issues.push(...termIssues(termIds, spec, startSpot, snaps, events, shotZone, strict));
+  if (opts.constraints) issues.push(...constraintIssues(opts.constraints, snaps, events, shotBy));
 
-  const allTokens = [...tokens, ...defenseTokens(spec.defense, startPosAll)];
+  // Defenders on the diagram: every zone defender (they hold their spots); with man defense all five, each
+  // following their own player; with no defense named, only the defenders a screen is set on.
+  let defenseTokens: PlayToken[];
+  let defenseNote: string | undefined;
+  if (!strict) {
+    defenseTokens = legacyDefenseTokens(spec.defense, startPosAll);
+  } else if (zone) {
+    defenseTokens = zone.map((z, k) => ({ id: `d${k + 1}`, label: String(k + 1), x: z.x, y: z.y, ball: false, team: "defense" as const }));
+    defenseNote = "Zone defenders hold their spots. Each screen is set on the zone defender in the way of that cut or drive.";
+  } else {
+    const shown = PLAYER_IDS.filter((p) => spec.defense === "man" || shownDef.has(p));
+    defenseTokens = shown.map((p) => ({ id: `d${p}`, label: p, x: defStart[p].x, y: defStart[p].y, ball: false, team: "defense" as const }));
+    for (const m of defMoves)
+      if (shown.includes(m.p)) actions.push({ id: `ai-${pad(m.seq)}-x${m.p}`, seq: m.seq, type: "move", points: [m.from, m.to], actor: `d${m.p}` });
+    actions.sort((a, b) => a.seq - b.seq);
+    if (shown.length)
+      defenseNote =
+        spec.defense === "man"
+          ? "Defenders are assumed man-to-man: each stays between their player and the basket and is held up for one step when screened. Help rotations are not drawn."
+          : `${shown.map((p) => `X${p}`).join(" and ")} ${shown.length > 1 ? "are assumed man-to-man defenders" : "is an assumed man-to-man defender"}, drawn only because a screen is set on them. They stay between their player and the basket and are held up for one step when screened; the other defenders and help rotations are not drawn.`;
+  }
+
+  const allTokens = [...tokens, ...defenseTokens];
   const note = steps.map((s) => `${s.seq}. ${s.cue}`).join("\n");
   const frame: PlayFrame = { id: `${opts.id}-f0`, play_id: opts.id, idx: 0, tokens: allTokens, actions, note };
 
@@ -440,6 +766,7 @@ export function compilePlaySpec(
       shot: shotBy && shotZone
         ? { zone: shotZone, label: ZONE_LABEL[shotZone], player: shotBy, spot: whereLabel(pos[shotBy], at[shotBy]) }
         : null,
+      ...(defenseNote ? { defenseNote } : {}),
     },
   };
 }

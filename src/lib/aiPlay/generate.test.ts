@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { BLOB_VS_23, FIVE_OUT_HORNS_CORNER_3, STAGGER_WING_3, move, shot } from "./fixtures.test-helper";
-import { InvalidPlayObjectError, generatePlayDraft, playmakerInstructions, requiredTerms, tidySpec, type ModelCall } from "./generate";
+import { BLOB_VS_23, FIVE_OUT_HORNS_CORNER_3, SPAIN_SLIP_LEFT_WING, SPAIN_UNUSED_SCREEN, STAGGER_WING_3, move, shot } from "./fixtures.test-helper";
+import { InvalidPlayObjectError, generatePlayDraft, playmakerInstructions, playSpecModelSchema, requestConstraints, requiredTerms, tidySpec, type ModelCall } from "./generate";
 import { retrieveTerms } from "./glossary";
 import { AI_PLAY_LIMITS, type PlaySpec } from "./spec";
 
@@ -131,5 +131,55 @@ describe("AI Playmaker generation loop", () => {
     expect(text.length).toBeLessThan(14000);
     expect(text).toMatch(/Never start in a different alignment/);
     expect(vi.isMockFunction(text)).toBe(false);
+  });
+});
+
+describe("screen intent and the coach's named side and shooter", () => {
+  const KORY = "Make a Spain action play on the left wing for a slip layup for the 5";
+  it("reads who shoots and where the action is run only from unambiguous wording", () => {
+    expect(requestConstraints(KORY)).toEqual({ shooter: "5", spot: "left_wing" });
+    expect(requiredTerms(KORY)).toEqual(expect.arrayContaining(["spain_pnr", "slip", "layup"]));
+    expect(requestConstraints(PROMPT)).toEqual({});
+    expect(requestConstraints("pick and roll for a 3")).toEqual({});
+    expect(requestConstraints("horns for the 3")).toEqual({});
+    expect(requestConstraints("4 out 1 in post up for the 5 man on the right block")).toEqual({ shooter: "5", spot: "right_block" });
+    expect(requestConstraints("stagger for a wing three for the 2 on the left side")).toEqual({ shooter: "2", side: "left" });
+    expect(requestConstraints("layup for player 3")).toEqual({ shooter: "3" });
+    expect(requestConstraints("a 2 on 1 fast break")).toEqual({});
+  });
+  it("asks the model for a screen kind on every action and teaches the difference", () => {
+    const shape = playSpecModelSchema.shape.phases.element.shape.actions.element.shape;
+    expect(Object.keys(shape)).toContain("screen_kind");
+    const text = playmakerInstructions(retrieveTerms(KORY));
+    expect(text).toMatch(/on_ball = ball screen/);
+    expect(text).toMatch(/A handler who only passes or shoots is NOT using a ball screen/);
+    expect(text).toMatch(/slip = the screener only SHOWS/);
+    expect(text).toMatch(/A pass is not a dribble/);
+    expect(text).toMatch(/\[spain_pnr\]/);
+    expect(text).toMatch(/\[slip\]/);
+  });
+  it("sends the unused ball screen back with the reason and accepts the real Spain slip", async () => {
+    const model = answers(SPAIN_UNUSED_SCREEN, SPAIN_SLIP_LEFT_WING);
+    const r = await generatePlayDraft({ request: KORY, newId: ids(), callModel: model });
+    expect(r.kind).toBe("draft");
+    expect(r.attempts).toBe(2);
+    expect(model.calls[1]!.prompt).toMatch(/never dribbles off it/);
+    expect(model.calls[1]!.prompt).toMatch(/Spain needs BOTH parts/);
+    if (r.kind === "draft") expect(r.draft.shot).toMatchObject({ zone: "rim", player: "5" });
+  });
+  it("never shows the unusable play: three tries, then an explanation", async () => {
+    const model = answers(SPAIN_UNUSED_SCREEN);
+    const r = await generatePlayDraft({ request: KORY, newId: ids(), callModel: model });
+    expect(r.kind).toBe("error");
+    expect(r.attempts).toBe(AI_PLAY_LIMITS.maxAttempts);
+  });
+  it("rejects the right play run from the top when the coach said left wing", async () => {
+    const fromTop = structuredClone(SPAIN_SLIP_LEFT_WING);
+    fromTop.start[0]!.spot = "top";
+    fromTop.start[4]!.spot = "left_wing";
+    const model = answers(fromTop, SPAIN_SLIP_LEFT_WING);
+    const r = await generatePlayDraft({ request: KORY, newId: ids(), callModel: model });
+    expect(r.attempts).toBe(2);
+    expect(model.calls[1]!.prompt).toMatch(/asked for the action at left_wing/);
   });
 });

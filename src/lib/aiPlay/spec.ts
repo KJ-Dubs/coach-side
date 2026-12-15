@@ -22,6 +22,15 @@ export const PLAYER_IDS = ["1", "2", "3", "4", "5"] as const;
 export type PlayerId = (typeof PLAYER_IDS)[number];
 
 export const SPEC_ACTION_TYPES = ["pass", "cut", "move", "curl", "dribble", "screen", "handoff", "shot"] as const;
+/**
+ * What a screen is for. The compiler places it from this, never from where the screener came from.
+ * on_ball: the ball handler dribbles off it. reject: the handler dribbles away from it.
+ * slip / ghost: the screener only shows it, then dives to the rim / sprints out behind the arc.
+ * off_ball: frees a cutter or shooter. back: basket-side screen so the target cuts to the rim
+ * (also the Spain "screen the roller's defender").
+ */
+export const SCREEN_KINDS = ["on_ball", "off_ball", "back", "slip", "ghost", "reject"] as const;
+export type ScreenKind = (typeof SCREEN_KINDS)[number];
 export const SPEC_DEFENSES = ["none", "man", "2-3", "3-2", "1-3-1"] as const;
 export const SPEC_SHOTS = ["corner3", "wing3", "top3", "midrange", "paint", "rim", "none"] as const;
 
@@ -36,7 +45,9 @@ const specAction = z.object({
     .describe("Destination landmark for cut, move, curl, dribble and (optionally) screen. Null for pass, handoff and shot."),
   target: player
     .nullable()
-    .describe("Receiver of a pass or handoff, or the teammate being screened for. Null otherwise."),
+    .describe("Receiver of a pass or handoff, or the teammate a screen frees. Null otherwise."),
+  /** Missing on drafts made before screens carried intent; those recompile with the original placement. */
+  screen_kind: z.enum(SCREEN_KINDS).nullable().optional().describe("For screen actions: what the screen is for. Null otherwise."),
 });
 
 const specPhase = z.object({

@@ -6,16 +6,18 @@
  */
 import { z } from "zod";
 import { PLAY_CATEGORIES } from "@/lib/types";
-import { compilePlaySpec, type AiPlayDraft } from "./compile";
+import { compilePlaySpec, type AiPlayDraft, type RequestConstraints } from "./compile";
 import { glossaryTerm, matchTerms, retrieveTerms, termBrief, type GlossaryTerm } from "./glossary";
-import { LANDMARK_IDS, landmarkGuide } from "./landmarks";
+import { LANDMARK_IDS, LANDMARKS, landmarkGuide, type LandmarkId } from "./landmarks";
 import {
   AI_PLAY_LIMITS,
   PLAYER_IDS,
+  SCREEN_KINDS,
   SPEC_ACTION_TYPES,
   SPEC_DEFENSES,
   SPEC_SHOTS,
   playSpecSchema,
+  type PlayerId,
   type PlaySpec,
 } from "./spec";
 
@@ -40,7 +42,13 @@ export const playSpecModelSchema = z.object({
     z.object({
       cue: z.string(),
       actions: z.array(
-        z.object({ type: z.enum(SPEC_ACTION_TYPES), player, to: landmark.nullable(), target: player.nullable() }),
+        z.object({
+          type: z.enum(SPEC_ACTION_TYPES),
+          player,
+          to: landmark.nullable(),
+          target: player.nullable(),
+          screen_kind: z.enum(SCREEN_KINDS).nullable().describe("Required for screen actions; null for every other action."),
+        }),
       ),
     }),
   ),
@@ -86,7 +94,15 @@ export function playmakerInstructions(terms: GlossaryTerm[]): string {
     "- pass: the player with the ball passes to `target`. If the target also moves in that phase, the pass meets them where they arrive.",
     "- handoff: the player with the ball hands it to `target`. Give the target no other action in that phase; they come to the ball automatically.",
     "- cut, curl, move: a player WITHOUT the ball goes to `to`. cut = hard cut, curl = curved cut around a screen, move = fill, lift, pop or relocate.",
-    "- screen: a player WITHOUT the ball sets a screen. Put the teammate being screened for in `target` (the ball handler for a ball screen). `to` is optional and places the screen on a landmark. The teammate uses the screen in the NEXT phase.",
+    "- screen: a player WITHOUT the ball screens a DEFENDER to free a teammate. Set `target` to the teammate it frees and leave `to` null: CoachSide places the screener legally beside that teammate's defender, on the side the teammate's route needs. Every screen needs `screen_kind`:",
+    "    on_ball = ball screen. target is the ball handler, who MUST dribble past it in the next phase (dribble to a landmark on the side he attacks; the screen goes on that hip of his defender). A handler who only passes or shoots is NOT using a ball screen, so never give him an on_ball screen.",
+    "    reject = ball screen the handler refuses: he dribbles the opposite way in the next phase.",
+    "    slip = the screener only SHOWS the ball screen (no contact) and in the very next phase cuts to rim, mid_lane or a dunker spot. The handler may stand still and pass to him. Use this when the coach says slip or early roll.",
+    "    ghost = the screener shows the screen and in the very next phase moves out behind the arc.",
+    "    off_ball = frees a cutter or shooter WITHOUT the ball (down screen, pin down, flare, cross, stagger, zipper, floppy). The target must cut, curl or move in the next phase; the screen stands in his defender's path toward where he goes.",
+    "    back = off-ball screen on the BASKET side of the target's defender; the target must cut to rim, mid_lane or a dunker spot in the next phase. Also the Spain 'screen the roller's defender': target = the player who set or slipped the ball screen.",
+    "- A screen is set in one phase and used in the NEXT phase; the screener stands still until then (he may roll, pop or dive in the same phase the teammate goes). Screens are legal and stationary: never a moving screen. Do not add a screen nobody uses. For a stagger, double or elevator, both screeners set in the SAME phase and the cutter goes in the next one.",
+    "- A pass is not a dribble. Only `dribble` moves the ball handler.",
     "- shot: the player with the ball shoots from where they stand. It is the last phase.",
     "- Two players never finish a phase on the same landmark; a player may take a spot another player leaves in the same phase.",
     "- Never move a player to the spot they are already on.",
@@ -95,6 +111,7 @@ export function playmakerInstructions(terms: GlossaryTerm[]): string {
     "Basketball rules:",
     "- A spacing or formation term (5-out, 4-out 1-in, horns, box, stack…) says where players START. When the coach combines a starting spacing with an action that belongs to another alignment (for example a 5-out set using horns action), start in the named spacing, use the first phase to move players into the alignment the action needs while everyone else keeps their spacing, then run the action. Never start in a different alignment from the one the coach named as the spacing.",
     "- Give the coach exactly the shot they asked for (a corner three is not a wing three) on the side they named, created by the action they named: the screen, drive or cut should make a defender help, and the pass goes to the player that defender left.",
+    "- Run the action where the coach said (a left-wing action has the ball on left_wing when the screen comes, not at the top) and give the shot to the player the coach named.",
     "- Keep the players who are not in the action spaced on the perimeter.",
     '- defense is "none" unless the coach names a defense.',
     "- cue: one short coaching point for the phase (the read, timing or technique), not a list of the actions.",
@@ -125,6 +142,34 @@ export function requiredTerms(request: string): string[] {
   return matchTerms(request).map((t) => t.id);
 }
 
+const SPOT_WORDS = ["wing", "corner", "slot", "elbow", "block"] as const;
+
+/**
+ * Hard facts in the coach's wording that are not glossary terms: which player
+ * shoots and where on the floor the named action is run. Only unambiguous
+ * phrasings count ("for the 5", "layup for player 2", "on the left wing").
+ */
+export function requestConstraints(request: string): RequestConstraints {
+  const text = request.toLowerCase().replace(/[^a-z0-9#\s]/g, " ").replace(/\s+/g, " ");
+  const out: RequestConstraints = {};
+  const notSpacing = "(?!\\s*(?:out|in|man|second|sec|point|pt|pointer)s?\\b)(?!\\s*on\\s+\\d)(?!\\s*\\d)";
+  const who =
+    new RegExp(`\\b(?:for|by)\\s+(?:player|#|number)\\s*([1-5])\\b${notSpacing}`).exec(text) ??
+    new RegExp(`\\b(?:for|by)\\s+(?:the|our|my)\\s+([1245])(?:\\s+man)?\\b${notSpacing}`).exec(text) ??
+    /\b(?:player\s+|#|the\s+)([1-5])(?:\s+man)?\s+(?:shoots|scores|finishes|takes the shot|lays it in|dunks)\b/.exec(text) ??
+    /\bget\s+(?:the\s+|player\s+|#)([1245])(?:\s+man)?\s+(?:a|an|the)\s/.exec(text);
+  if (who?.[1]) out.shooter = who[1] as PlayerId;
+  const spot = new RegExp(`\\b(?:on|from|at|off)\\s+the\\s+(left|right)\\s+(${SPOT_WORDS.join("|")})\\b`).exec(text);
+  if (spot) {
+    const id = `${spot[1]}_${spot[2]}`;
+    if (id in LANDMARKS) out.spot = id as LandmarkId;
+  } else {
+    const side = /\b(?:on|from|down)\s+the\s+(left|right)(?:\s+side)?\b/.exec(text) ?? /\b(left|right)\s+side\b/.exec(text);
+    if (side?.[1]) out.side = side[1] as "left" | "right";
+  }
+  return out;
+}
+
 export async function generatePlayDraft(opts: {
   request: string;
   /** The draft being revised, if any. */
@@ -136,6 +181,7 @@ export async function generatePlayDraft(opts: {
 }): Promise<PlayDraftResult> {
   const request = opts.request.trim().slice(0, AI_PLAY_LIMITS.maxRequestChars);
   const required = requiredTerms(request);
+  const constraints = requestConstraints(request);
   const previousTerms = (opts.previous?.terms ?? []).map(glossaryTerm).filter((t): t is GlossaryTerm => !!t);
   const terms = [...retrieveTerms(request), ...previousTerms.filter((t) => !required.includes(t.id))].slice(0, 16);
   const instructions = playmakerInstructions(terms);
@@ -184,6 +230,8 @@ export async function generatePlayDraft(opts: {
       const compiled = compilePlaySpec(spec, {
         id: opts.newId(),
         requiredTermIds: required,
+        requireScreenIntent: true,
+        constraints,
         ...(opts.attackBasket ? { attackBasket: opts.attackBasket } : {}),
       });
       if (compiled.ok) return { kind: "draft", draft: compiled.draft, attempts, usage };

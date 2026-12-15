@@ -7,7 +7,7 @@ import { PlayPresenter } from "@/components/court/PlayPresenter";
 import { supabase } from "@/integrations/supabase/client";
 import type { AiPlayDraft } from "@/lib/aiPlay/compile";
 import { glossaryTerm } from "@/lib/aiPlay/glossary";
-import { draftFrame, saveDraftAsPlay } from "@/lib/aiPlay/saveDraft";
+import { draftFrame, saveDraftAsPlay, withoutDefense } from "@/lib/aiPlay/saveDraft";
 import { createPlay, deletePlay, fetchPlaybookFolders, saveFrames, setPlayFolderMembership } from "@/lib/data";
 
 async function playExists(id: string): Promise<boolean> {
@@ -51,6 +51,10 @@ export function AiPlayDraftCard({
   );
   const [folderId, setFolderId] = useState("");
   const [warning, setWarning] = useState<string | null>(null);
+  const hasDefense = draft.frame.tokens.some((t) => t.team === "defense");
+  const [showDefense, setShowDefense] = useState(true);
+  // What the coach sees is what gets saved: hiding the defenders saves an offense-only play.
+  const shown = useMemo(() => (showDefense ? draft : withoutDefense(draft)), [draft, showDefense]);
 
   const saved = useQuery({ queryKey: ["ai-play-saved", draft.id], queryFn: () => playExists(draft.id), staleTime: 60_000 });
   const folders = useQuery({
@@ -60,12 +64,12 @@ export function AiPlayDraftCard({
   });
 
   const play = useMemo(() => ({ name: draft.name, category: draft.category, attack_basket: basket }), [draft, basket]);
-  const frames = useMemo(() => [draftFrame(draft)], [draft]);
+  const frames = useMemo(() => [draftFrame(shown)], [shown]);
 
   const save = useMutation({
     mutationFn: () =>
       saveDraftAsPlay(
-        draft,
+        shown,
         { name, teamId, folderId: folderId || null, attackBasket: basket },
         {
           playExists,
@@ -97,6 +101,7 @@ export function AiPlayDraftCard({
       {draft.interpretation ? <InfoPanel tone="grape" className="text-sm">{draft.interpretation}</InfoPanel> : null}
 
       <PlayPresenter play={play} frames={frames} compact />
+      {hasDefense && showDefense && draft.defenseNote ? <InfoPanel className="text-xs">{draft.defenseNote}</InfoPanel> : null}
 
       <ol className="flex flex-col gap-1.5" aria-label="Play steps">
         {draft.steps.map((s) => (
@@ -124,6 +129,11 @@ export function AiPlayDraftCard({
         <BubbleButton size="sm" tone="neutral" onClick={() => setBasket((b) => (b === "right" ? "left" : "right"))}>
           {basket === "right" ? "Attacking right →" : "← Attacking left"}
         </BubbleButton>
+        {hasDefense && !isSaved ? (
+          <BubbleButton size="sm" tone="neutral" aria-pressed={showDefense} onClick={() => setShowDefense((v) => !v)}>
+            {showDefense ? "Hide defenders" : "Show defenders"}
+          </BubbleButton>
+        ) : null}
         {isLatest ? (
           <>
             <BubbleButton size="sm" tone="neutral" disabled={busy} onClick={() => onAsk("Mirror that play to the other side of the floor.")}>

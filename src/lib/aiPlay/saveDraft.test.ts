@@ -86,3 +86,17 @@ describe("saving an AI draft as a new play", () => {
     await expect(saveDraftAsPlay(draft, { ...choice, teamId: "" }, world().deps)).rejects.toThrow(/team/);
   });
 });
+
+describe("offense-only view of a draft", () => {
+  it("drops the defender markers and their movement and leaves the offense untouched", async () => {
+    const { withoutDefense } = await import("./saveDraft");
+    const { engineIssues } = await import("./compile");
+    expect(draft.frame.tokens.some((t) => t.team === "defense")).toBe(true);
+    const bare = withoutDefense(draft);
+    expect(bare.frame.tokens.map((t) => t.id)).toEqual(["o1", "o2", "o3", "o4", "o5"]);
+    expect(bare.frame.actions.every((a) => a.actor?.startsWith("o"))).toBe(true);
+    expect(bare.frame.actions).toEqual(draft.frame.actions.filter((a) => a.actor?.startsWith("o")));
+    expect(engineIssues(draftFrame(bare), 5, true)).toEqual([]);
+    expect(withoutDefense(bare)).toBe(bare);
+  });
+});

@@ -75,3 +75,17 @@ export async function saveDraftAsPlay(draft: AiPlayDraft, choice: SaveChoice, de
   }
   return { playId: draft.id, created: true, folderWarning };
 }
+
+/** The same draft with the defender markers (and their movement) left off, for a coach who wants offense only. */
+export function withoutDefense(draft: AiPlayDraft): AiPlayDraft {
+  const defenders = new Set(draft.frame.tokens.filter((t) => t.team === "defense").map((t) => t.id));
+  if (!defenders.size) return draft;
+  return {
+    ...draft,
+    frame: {
+      ...draft.frame,
+      tokens: draft.frame.tokens.filter((t) => !defenders.has(t.id)),
+      actions: draft.frame.actions.filter((a) => !a.actor || !defenders.has(a.actor)),
+    },
+  };
+}
